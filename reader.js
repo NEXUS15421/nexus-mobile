@@ -130,7 +130,7 @@ function renderArticleCard(row, index, total) {
       const bubble = element("section", "", personaList, "persona-bubble");
       const head = element("div", "", bubble, "persona-head");
       element("span", persona.name || persona.id, head, "persona-name");
-      element("span", "仮想ユーザー", head);
+      element("span", persona.persona_type === "real_person" ? "実在人物モデル · AI生成" : "仮想ユーザー · AI生成", head);
       if (persona.reply_to) element("p", `${persona.reply_to.name} への返信`, bubble);
       if (persona.quote_of) {
         const quote = element("blockquote", "", bubble);
@@ -234,7 +234,8 @@ function renderMePage(content) {
     for (const persona of snapshot.personas) {
       const profile = element("article", "", content, "persona-card");
       element("h2", persona.name, profile);
-      element("p", persona.profile || "プロフィール未設定", profile);
+      element("p", persona.persona_type === "real_person" ? "実在人物モデル · AI生成" : (persona.profile || "仮想ユーザー"), profile);
+      if (persona.growth_mode) element("p", {knowledge_only:"人格固定型",adaptive:"人格成長型",static:"完全固定型"}[persona.growth_mode] || persona.growth_mode, profile);
       if (Array.isArray(persona.growth) && persona.growth.length) {
         const growthWrap = element("div", "", profile);
         for (const row of persona.growth.slice(0, 5)) {
