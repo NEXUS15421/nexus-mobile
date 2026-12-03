@@ -223,3 +223,16 @@ body{background:linear-gradient(155deg,var(--bg),var(--bg-deep))}.bg-orb{display
 .article-metadata{display:grid;gap:7px;margin:8px 0 12px;font-size:12px;line-height:1.5;overflow-wrap:anywhere}.article-source,.article-keywords{display:flex;align-items:baseline;flex-wrap:wrap;gap:5px 8px}.metadata-label{opacity:.68;font-size:11px}.article-keyword{border:1px solid currentColor;border-radius:999px;padding:2px 8px;opacity:.88}.article-source a{color:inherit;text-decoration:underline;text-underline-offset:3px}
 
 .swipe-card.peek[role=button]{cursor:pointer;touch-action:manipulation}.swipe-card.peek[role=button]:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+
+/* Mobile organizer: keep primary actions together in the sticky upper-right header. */
+.org-dialog>.org-toolbar{position:sticky;top:-14px;z-index:3;background:var(--panel);padding:12px 0 10px;border-bottom:1px solid var(--line);flex-wrap:nowrap;align-items:center;gap:6px;margin-top:-12px}
+.org-dialog>.org-toolbar h2{flex:1;min-width:0;overflow-wrap:anywhere;font-size:1rem}
+.org-editor-actions{display:flex;flex:none;align-items:center;justify-content:flex-end;gap:6px}
+.org-editor-actions button{min-height:40px;padding:.45rem .65rem;white-space:nowrap;font-size:.85rem}
+.org-editor-actions .org-editor-save{background:#1768ab;color:#fff;border-color:#1768ab;font-weight:600}
+.org-editor-pin{display:grid;place-items:center;width:40px;padding:0!important;color:var(--muted)}
+.org-editor-pin[aria-pressed=true]{color:var(--accent);background:var(--accent-soft);border-color:var(--accent)}
+.org-editor-pin[aria-pressed=true] svg{fill:currentColor}
+.org-memo-card{position:relative}.org-memo-card:has(.org-memo-pin) strong{padding-right:22px}.org-memo-pin{position:absolute;top:10px;right:10px;display:flex;color:var(--memo-ink)}.org-memo-pin svg{width:16px;height:16px;fill:currentColor}
+.org-form>.org-toolbar:empty{display:none}
+@media(max-width:350px){.org-editor-actions{gap:3px}.org-editor-actions button{padding:.4rem .45rem;font-size:.78rem}.org-editor-pin{width:34px}}
