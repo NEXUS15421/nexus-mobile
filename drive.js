@@ -1,5 +1,5 @@
 "use strict";
-// Browser-only OAuth: retain a short-lived token only within this tab session. Never send it to NEXUS/GitHub.
+// Browser-only OAuth. Optional device retention of short-lived access tokens. Never export tokens or configuration.
 (() => {
 const el = id => document.getElementById(id);
 const scope = "https://www.googleapis.com/auth/drive.file";
@@ -8,10 +8,45 @@ let config = {}, token = "", expires = 0, running = false, pickerPromise = null,
 const validConfig = c => /^[0-9]+-[\w-]+\.apps\.googleusercontent\.com$/.test(c.client || "") && /^[\w-]{20,}$/.test(c.key || "") && /^\d+$/.test(c.project || "");
 const connected = () => Boolean(token && Date.now() < expires - 30000);
 const idPath = id => encodeURIComponent(id);
-const sessionKey='nexus-drive-session-v1';
-function clearSession(){try{sessionStorage.removeItem(sessionKey);}catch(_){}}
-function rememberSession(){try{sessionStorage.setItem(sessionKey,JSON.stringify({client:config.client,project:config.project,token,expires}));}catch(_){}}
-function restoreSession(){try{const row=JSON.parse(sessionStorage.getItem(sessionKey)||'null');if(row&&row.client===config.client&&row.project===config.project&&typeof row.token==='string'&&row.token&&Number.isFinite(row.expires)&&Date.now()<row.expires-30000){token=row.token;expires=row.expires;return true;}}catch(_){}clearSession();return false;}
+const sessionKey = 'nexus-drive-session-v1';
+const deviceKey = 'nexus-mobile-drive-device-session-v1';
+const backupKey = 'nexus-mobile-drive-config-v1';
+function readLocal(key){try{return JSON.parse(localStorage.getItem(key)||'null');}catch(_){return null;}}
+function writeLocal(key,value){try{localStorage.setItem(key,JSON.stringify(value));return true;}catch(_){return false;}}
+function removeLocal(key){try{localStorage.removeItem(key);}catch(_){}}
+function clearSession(){try{sessionStorage.removeItem(sessionKey);}catch(_){}removeLocal(deviceKey);}
+function rememberSession(){
+  const row={client:config.client,project:config.project,token,expires};
+  try{sessionStorage.setItem(sessionKey,JSON.stringify(row));}catch(_){}
+  if(config.keepConnection && connected())return writeLocal(deviceKey,row);
+  removeLocal(deviceKey);return true;
+}
+function restoreSession(){
+  let session=null;try{session=JSON.parse(sessionStorage.getItem(sessionKey)||'null');}catch(_){}
+  const valid=row=>row&&row.client===config.client&&row.project===config.project&&typeof row.token==='string'&&row.token&&Number.isFinite(row.expires)&&Date.now()<row.expires-30000;
+  const saved=config.keepConnection?readLocal(deviceKey):null;
+  if(!valid(saved))removeLocal(deviceKey);
+  const row=valid(session)?session:valid(saved)?saved:null;
+  if(row){token=row.token;expires=row.expires;return true;}
+  clearSession();return false;
+}
+function backupConfig(){return writeLocal(backupKey,config);}
+async function loadConfig(){
+  let saved;try{saved=await store('drive-config');}catch(_){}
+  if(validConfig(saved||{})){config=saved;backupConfig();return;}
+  const copy=readLocal(backupKey);
+  if(validConfig(copy||{})){
+    config=copy;
+    try{await store('drive-config',config);}catch(_){}
+  }else config=saved||{};
+}
+async function protectStorage(request=false){
+  const label=el('storage-state');
+  try{
+    const retained=await navigator.storage?.persisted?.() || (request && await navigator.storage?.persist?.());
+    label.textContent=retained?'端末の永続保存：有効':'端末の通常保存：有効（ブラウザが削除する場合があります）';
+  }catch(_){label.textContent='端末の永続保存状態を確認できません。';}
+}
 
 
 function setPill(state, text) {
@@ -25,9 +60,9 @@ function msg(text) {
   el("drive-status").textContent = text;
   el("sync-overview-status").textContent = text;
 }
-function settingsShow() {
+function settingsShow(expand = !validConfig(config) || !config.data || !config.events) {
   if (!el("settings-drawer").open) el("settings-drawer").showModal();
-  el("drive-settings").open = true;
+  if (expand) el("drive-settings").open = true;
 }
 function setupState(id, ok, text) {
   const node = el(id);
@@ -60,6 +95,9 @@ function update() {
   el("settings-drive-login").disabled = login.disabled;
   el("settings-drive-login").textContent = connected() ? "接続済み" : "Google Driveに接続・再接続";
   setupState("step-config", validConfig(config));
+  el('keep-drive-connection').checked=Boolean(config.keepConnection);
+  el('keep-drive-connection').disabled=running || !validConfig(config);
+  el('saved-setup-state').textContent=validConfig(config)&&config.data&&config.events?'初回設定：保存済み（再選択不要）': '初回設定：未完了';
   setupState("step-auth", connected(), connected() ? "接続済み" : "未接続");
   setupState("step-data", Boolean(config.data), config.data ? "選択済み" : "未選択");
   setupState("step-events", Boolean(config.events), config.events ? "選択済み" : "未選択");
@@ -91,7 +129,11 @@ function warm() {
   });
   return gis;
 }
-async function persist() { await store("drive-config", config); update(); }
+async function persist() {
+  try{await store('drive-config',config);}catch(e){throw Error('設定を端末に保存できません。ブラウザの保存設定を確認してください。');}
+  backupConfig();
+  update();
+}
 function revokeLocal() { token = ""; expires = 0; downloaded = null; clearSession(); update(); }
 function errorText(e) { return e instanceof Error ? e.message : "同期に失敗しました"; }
 
@@ -165,14 +207,25 @@ el("drive-config-save").onclick = async () => {
     msg("未確認の送信があります。現在の設定でPCに取り込んでから変更してください。");
     return;
   }
-  if (next.client === config.client && next.project === config.project) Object.assign(next, {data: config.data, events: config.events});
+  if (next.client === config.client && next.project === config.project) Object.assign(next, {data: config.data, events: config.events, keepConnection: Boolean(config.keepConnection)});
+  const previous=config;
   if (next.client !== config.client || next.project !== config.project || next.key !== config.key) revokeLocal();
   config = next;
-  await persist();
+  try{await persist();}catch(e){config=previous;update();msg(errorText(e));return;}
+  protectStorage(true);
   warm();
   msg(connected() ? "設定を保存しました。" : "設定を保存しました。ステップ2でGoogle Driveに接続してください。");
 };
 
+el('keep-drive-connection').onchange=async e=>{
+  const previous=Boolean(config.keepConnection);
+  config.keepConnection=e.target.checked;
+  if(!config.keepConnection)removeLocal(deviceKey);
+  try{await persist();}catch(err){config.keepConnection=previous;update();msg(errorText(err));return;}
+  if(connected()&&!rememberSession()){msg('この端末に接続情報を保持できませんでした。');return;}
+  msg(config.keepConnection?'有効期限内の接続をこの端末で保持します。':'接続情報はタブを閉じると消えます。初回設定は保持します。');
+};
+el('protect-storage').onclick=()=>protectStorage(true);
 el("drive-login").onclick = () => {
   if (!globalThis.google?.accounts?.oauth2) {
     warm();
@@ -190,9 +243,10 @@ el("drive-login").onclick = () => {
         }
         token = r.access_token;
         expires = Date.now() + Number(r.expires_in || 0) * 1000;
-        rememberSession();
+        const retained=rememberSession();
         update();
-        if (config.data && config.events) await sync();
+        if(!retained)msg("認証は成功しましたが、端末に接続情報を保持できませんでした。");
+        if (config.data && config.events) {el("drive-settings").open=false;await sync();}
         else {
           settingsShow();
           msg(config.data ? "接続しました。ステップ4で送信用フォルダを選んでください。" : "接続しました。ステップ3で受信用ファイルを選んでください。");
@@ -208,7 +262,7 @@ el("drive-pick-events").onclick = () => choose("events");
 el("drive-disconnect").onclick = () => {
   const old = token;
   revokeLocal();
-  if (old) google.accounts.oauth2.revoke(old, () => {});
+  if (old && globalThis.google?.accounts?.oauth2) google.accounts.oauth2.revoke(old, () => {});
   msg("接続を解除しました。端末のキャッシュ・未送信操作は保持します。");
 };
 
@@ -300,7 +354,7 @@ function autoBind() {
   const syncNow = () => {
     if (!validConfig(config)) { settingsShow(); msg("ステップ1の設定を保存してください。"); return; }
     if (!navigator.onLine) { msg("オフラインです。操作は端末に保存されています。"); return; }
-    if (!connected()) { settingsShow(); el("drive-login").click(); return; }
+    if (!connected()) { el("drive-login").click(); return; }
     if (!config.data || !config.events) { settingsShow(); msg(config.data ? "ステップ4で送信用フォルダを選んでください。" : "ステップ3で受信用ファイルを選んでください。"); return; }
     sync();
   };
@@ -347,14 +401,15 @@ function autoBind() {
 
 onFeedbackSaved = () => { showPending(); clearTimeout(queuedTimer); queuedTimer = setTimeout(sync, 1500); };
 readerReady.then(async () => {
-  config = await store("drive-config") || {};
+  await loadConfig();
+  protectStorage();
   el("drive-client").value = config.client || "";
   el("drive-key").value = config.key || "";
   el("drive-project").value = config.project || "";
   if (validConfig(config)) {
     warm();
     if(restoreSession()){update();msg('接続を復元しました。');if(config.data)await sync();}
-    else msg(events.length ? `端末に操作${events.length}件を保持。再接続すると同期します。` : "オフラインでも閲覧・編集できます。同期時に再接続してください。");
+    else msg(config.data && config.events ? `初回設定は保存済みです。「Drive に再接続」で同期を再開できます。${events.length ? ` 未送信・確認待ち：${events.length}件。` : ""}` : "初回の連携設定を完了してください。");
   } else {
     el("drive-settings").open = true;
     if(!el("settings-drawer").open)el("settings-drawer").showModal();
@@ -366,7 +421,7 @@ readerReady.then(async () => {
 setInterval(() => {
   if (token && !connected()) {
     revokeLocal();
-    msg("認証期限切れ。再接続してください。キャッシュは閲覧できます。");
+    msg("認証期限切れ。Driveに再接続してください。初回設定は保存済みです。");
   } else if (!document.hidden && navigator.onLine && !document.querySelector(".org-dialog[open]") && document.activeElement?.tagName !== "TEXTAREA") {
     sync();
   }
@@ -375,7 +430,7 @@ document.addEventListener("visibilitychange", () => {
   if (document.hidden) return;
   if (token && !connected()) {
     revokeLocal();
-    msg("認証期限切れ。再接続してください。キャッシュは閲覧できます。");
+    msg("認証期限切れ。Driveに再接続してください。初回設定は保存済みです。");
   } else if (connected() && !document.querySelector(".org-dialog[open]") && document.activeElement?.tagName !== "TEXTAREA") {
     sync();
   }

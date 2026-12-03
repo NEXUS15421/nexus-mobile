@@ -41,8 +41,13 @@
 <section class="sync-overview" aria-label="同期状況">
   <h3>PCとの同期</h3>
   <p id="sync-overview-status" role="status">状態を確認しています。</p>
+  <p id="saved-setup-state">初回設定を確認しています。</p>
   <p id="sync-pending">PCの受領確認待ち：確認中</p>
   <button id="settings-sync-now" type="button" class="sync-action">今すぐ同期</button>
+  <label class="keep-connection"><input type="checkbox" id="keep-drive-connection" disabled> この端末で接続を保持（有効期限内）</label>
+  <p class="settings-note">自分専用の端末でのみ有効にしてください。短時間有効な認証情報をブラウザ内に保存します。期限切れ後は再接続が必要です。</p>
+  <p id="storage-state" class="settings-note">端末の保存状態を確認しています。</p>
+  <button id="protect-storage" type="button">端末データの保持を強化</button>
 </section>
 <details id="drive-settings" class="settings-panel" open>
       <summary>初回の連携設定</summary>
@@ -73,7 +78,7 @@
         <button id="setup-sync-now" type="button" class="sync-action">今すぐ同期</button>
       </div>
       <button id="drive-disconnect" type="button">接続解除</button>
-      <p class="settings-note">設定はこのブラウザ内に保存します。短時間有効な認証トークンは同じタブのセッション内だけ保持します。メモ・TODOは非公開Driveの同期データと端末内に保存します。</p>
+      <p class="settings-note">設定はこのブラウザ内に保存します。接続保持が無効の場合は認証情報を同じタブのセッション内だけ保持します。メモ・TODOは非公開Driveの同期データと端末内に保存します。</p>
     </details>
 
     <details class="settings-panel secondary-panel">
