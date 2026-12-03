@@ -291,12 +291,22 @@ function saveMobileOrganizer(entity,fields){
   const pending=writes.catch(()=>{}).then(async()=>{if(events.length>=500)throw Error('同期待ちが500件あります。PCと同期してから保存してください。');const next=[...events,operation];await store('events',next);events=next;render();onFeedbackSaved();return true;});
   writes=pending.catch(()=>{});return pending;
 }
+function assistantItems(){
+  const items=snapshot.organizer?.assistant?.items;if(!Array.isArray(items))return [];
+  // Changes awaiting PC interpretation invalidate the previously exported result.
+  const changed=new Set(events.filter(e=>e.kind==='organizer'&&['create','save','delete'].includes(e.data?.action)).map(e=>e.data.id));
+  const completed=new Set(organizerRows('todo').filter(t=>t.repeat==='once'&&t.completed?.includes('once')).map(t=>t.id));
+  const out=[];for(const item of items){if(!item||changed.has(item.source_id)||completed.has(item.source_id))continue;let status=item.status;for(const e of events){if(e.kind==='assistant'&&e.data?.id===item.id&&e.data.source_hash===item.source_hash){if(e.data.action==='accept'&&status==='review')status='active';else if(e.data.action==='done'||e.data.action==='dismiss')status='hidden';}}if(status==='active'||status==='review')out.push({...item,status});}return out;
+}
+function saveAssistantAction(item,action){const data={id:item.id,source_id:item.source_id,source_hash:item.source_hash,action};const operation={id:crypto.randomUUID(),kind:'assistant',data};const pending=writes.catch(()=>{}).then(async()=>{if(events.length>=500)throw Error('同期待ちが500件あります。');const next=[...events,operation];await store('events',next);events=next;render();onFeedbackSaved();});writes=pending.catch(()=>{});pending.catch(e=>alert(e.message||'保存できませんでした。'));}
+function drawAssistantMobile(box){const rows=assistantItems(),a=snapshot.organizer?.assistant;if(!a)return;const panel=element('section','',box,'org-reminders');element('h4','NEXUSからのお知らせ',panel);element('p',`PC解析済み ${a.analyzed||0}件 · 未解析 ${a.pending||0}件`,panel,'org-muted');if(!rows.length)element('p','現在のお知らせはありません。',panel,'org-muted');for(const item of rows){const line=element('div','',panel,'org-reminder-row');const text=element('div','',line);element('strong',item.title,text);element('small',item.summary,text);if(item.date){const today=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Tokyo',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());const delta=Math.round((Date.parse(item.date)-Date.parse(today))/86400000);element('small',item.date+' · '+(delta<0?'期限超過 '+(-delta)+'日':delta===0?'本日':'あと'+delta+'日'),text);}element('small','参照元：'+item.source_title,text);const details=element('details','',text);element('summary','原文',details);element('p',item.evidence,details);const b=element('button',item.status==='review'?'確認・登録':'完了',line);b.onclick=()=>saveAssistantAction(item,item.status==='review'?'accept':'done');const hide=element('button','非表示',line);hide.onclick=()=>saveAssistantAction(item,'dismiss');}element('p','AI解析はPCの起動時・読み込み操作時に実行されます。',panel,'org-muted');}
 function drawMobileOrganizer(content){
   if(!window.NXOrganizer){element('p','画面を再読み込みしてください。',content);return;}
   const entity=selected==='memos'?'memo':'todo', box=element('section','',content,'info-panel org-page');
   if(entity==='memo')NXOrganizer.memoList(box,organizerRows(entity),fields=>saveMobileOrganizer(entity,fields));
   else NXOrganizer.taskList(box,organizerRows(entity),fields=>saveMobileOrganizer(entity,fields),{memos:organizerRows("memo")});
-  const count=events.filter(e=>e.kind==='organizer').length;
+  if(entity==='todo')drawAssistantMobile(box);
+  const count=events.filter(e=>e.kind==='organizer'||e.kind==='assistant').length;
   element('p',count?`端末に保存済み · PCの確認待ち ${count}件`:'端末内のデータを表示中',box,'org-muted');
   if(snapshot.organizer?.notices?.length)element('p',snapshot.organizer.notices.at(-1),box,'org-muted');
   if(!snapshot.organizer)element('p','PC版を更新して同期すると、既存のメモ・TODOも表示されます。',box,'org-muted');
@@ -307,7 +317,7 @@ byId("reminder-jump").onclick=()=>openMobileTab("todos");
 function render() {
   document.body.dataset.tab=selected;
   const reminder=byId("reminder-jump");
-  if(reminder&&window.NXOrganizer){const n=NXOrganizer.reminderCount(organizerRows("todo"),organizerRows("memo"));reminder.hidden=!n||selected==='todos';reminder.textContent=`期限・リマインダー ${n}件 →`;}
+  if(reminder&&window.NXOrganizer){const n=NXOrganizer.reminderCount(organizerRows("todo"),organizerRows("memo"))+assistantItems().filter(x=>x.status==='active').length;reminder.hidden=!n||selected==='todos';reminder.textContent=`期限・リマインダー ${n}件 →`;}
   const content = byId("content");
   content.replaceChildren();
   for (const button of byId("tabs").children) {
