@@ -1,6 +1,6 @@
 "use strict";
 const byId = id => document.getElementById(id);
-const tabs = {feed:"タイムライン", tips:"TIPS", library:"保存", memos:"メモ", todos:"TODO", news:"ニュース", me:"マイページ"};
+const tabs = {feed:"タイムライン", tips:"TIPS", library:"保存済み", memos:"メモ", todos:"TODO", news:"ニュース", me:"マイページ"};
 let selected = "feed";
 let snapshot = {news: [], personas: []};
 let events = [];
@@ -39,38 +39,6 @@ function element(tag, text, parent, className) {
 
 function feedbackRows() {
   return Array.isArray(snapshot.feedback) ? snapshot.feedback : [];
-}
-
-function localFlag(doc, author, kind) {
-  return events.findLast(row => row.doc === doc && row.author === author && row.kind === kind);
-}
-
-function stateFor(doc, author, kind) {
-  const local = localFlag(doc, author, kind);
-  if (local) return Boolean(local.active);
-  return Boolean(feedbackRows().find(row => row.doc === doc && row.author === author)?.flags?.includes(kind));
-}
-
-
-function eventFor(doc, author, kind, active, note) {
-  writes = writes.then(() => recordEvent(doc, author, kind, active, note));
-  return writes;
-}
-
-async function recordEvent(doc, author, kind, active, note) {
-  if (events.length >= 500) {
-    byId("status").textContent = "評価500件を書き出し、PCで取り込んでください。";
-    return;
-  }
-  const next = [...events, {id: crypto.randomUUID(), doc, author, kind, active, ...(note === undefined ? {} : {note})}];
-  try {
-    await store("events", next);
-    events = next;
-    render();
-    onFeedbackSaved();
-  } catch {
-    byId("status").textContent = "操作を端末に保存できませんでした。";
-  }
 }
 
 function currentRows() {
@@ -134,12 +102,6 @@ function renderArticleCard(row, index, total) {
   const headMain = element("div", "", head, "card-head-main");
   element("span", labelForRow(row), headMain, "card-kicker");
   element("h2", row.title, headMain, "card-title");
-  const saved = stateFor(row.id, "article", "save");
-  const saveButton = element("button", "", head, "bookmark-button" + (saved ? " is-saved" : ""));
-  saveButton.type = "button";
-  saveButton.setAttribute("aria-label", saved ? "保存済み" : "保存");
-  saveButton.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4h12a1 1 0 0 1 1 1v15l-7-4-7 4V5a1 1 0 0 1 1-1z"></path></svg>';
-  saveButton.onclick = () => eventFor(row.id, "article", "save", !saved);
   const meta = element("div", "", card, "card-meta");
   element("span", row.date || "日付未設定", meta);
   if (row.source) element("span", row.source, meta);
@@ -163,7 +125,7 @@ function renderArticleCard(row, index, total) {
     }
   }
 
-  element("p", "右上のしおりで保存、左右スワイプで次のカードへ進みます。", card, "card-bottom-note");
+  element("p", "左右スワイプでカードを切り替えます。", card, "card-bottom-note");
 
   const controls = element("div", "", shell, "swipe-controls");
   const prev = element("button", "← 前へ", controls, "nav-button");
@@ -298,8 +260,7 @@ function assistantItems(){
   const completed=new Set(organizerRows('todo').filter(t=>t.repeat==='once'&&t.completed?.includes('once')).map(t=>t.id));
   const out=[];for(const item of items){if(!item||String(item.source_id).startsWith("todo-")||changed.has(item.source_id)||completed.has(item.source_id))continue;let status=item.status;for(const e of events){if(e.kind==='assistant'&&e.data?.id===item.id&&e.data.source_hash===item.source_hash){if(e.data.action==='accept'&&status==='review')status='active';else if(e.data.action==='done'||e.data.action==='dismiss')status='hidden';}}if(status==='active'||status==='review')out.push({...item,status});}return out;
 }
-function saveAssistantAction(item,action){const data={id:item.id,source_id:item.source_id,source_hash:item.source_hash,action};const operation={id:crypto.randomUUID(),kind:'assistant',data};const pending=writes.catch(()=>{}).then(async()=>{if(events.length>=500)throw Error('同期待ちが500件あります。');const next=[...events,operation];await store('events',next);events=next;render();onFeedbackSaved();});writes=pending.catch(()=>{});pending.catch(e=>alert(e.message||'保存できませんでした。'));}
-function drawAssistantMobile(box){const rows=assistantItems(),a=snapshot.organizer?.assistant;if(!a)return;const panel=element('section','',box,'org-reminders');element('h4','NEXUSからのお知らせ',panel);element('p',`PC解析済み ${a.analyzed||0}件 · 未解析 ${a.pending||0}件`,panel,'org-muted');if(!rows.length)element('p','現在のお知らせはありません。',panel,'org-muted');for(const item of rows){const line=element('div','',panel,'org-reminder-row');const text=element('div','',line);element('strong',item.title,text);element('small',item.summary,text);if(item.date){const today=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Tokyo',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());const delta=Math.round((Date.parse(item.date)-Date.parse(today))/86400000);element('small',item.date+' · '+(delta<0?'期限超過 '+(-delta)+'日':delta===0?'本日':'あと'+delta+'日'),text);}element('small','参照元：'+(item.source_type==='diary'?'日記':'メモ')+' · '+item.source_title+(item.source_date?'（'+item.source_date+'）':''),text);const details=element('details','',text);element('summary','原文',details);element('p',item.evidence,details);const b=element('button',item.status==='review'?'確認・登録':'完了',line);b.onclick=()=>saveAssistantAction(item,item.status==='review'?'accept':'done');const hide=element('button','非表示',line);hide.onclick=()=>saveAssistantAction(item,'dismiss');}element('p','メモ・日記の差分解析はPCの起動時・読み込み操作時に実行されます。TODO一覧の表示にAIは使いません。',panel,'org-muted');}
+function drawAssistantMobile(box){const rows=assistantItems(),a=snapshot.organizer?.assistant;if(!a)return;const panel=element('section','',box,'org-reminders');element('h4','NEXUSからのお知らせ',panel);element('p',`PC解析済み ${a.analyzed||0}件 · 未解析 ${a.pending||0}件`,panel,'org-muted');if(!rows.length)element('p','現在のお知らせはありません。',panel,'org-muted');for(const item of rows){const line=element('div','',panel,'org-reminder-row');const text=element('div','',line);element('strong',item.title,text);element('small',item.summary,text);if(item.date){const today=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Tokyo',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());const delta=Math.round((Date.parse(item.date)-Date.parse(today))/86400000);element('small',item.date+' · '+(delta<0?'期限超過 '+(-delta)+'日':delta===0?'本日':'あと'+delta+'日'),text);}element('small','参照元：'+(item.source_type==='diary'?'日記':'メモ')+' · '+item.source_title+(item.source_date?'（'+item.source_date+'）':''),text);const details=element('details','',text);element('summary','原文',details);element('p',item.evidence,details);}element('p','メモ・日記の差分解析はPCの起動時・読み込み操作時に実行されます。TODO一覧の表示にAIは使いません。',panel,'org-muted');}
 function drawMobileOrganizer(content){
   if(!window.NXOrganizer){element('p','画面を再読み込みしてください。',content);return;}
   const entity=selected==='memos'?'memo':'todo', box=element('section','',content,'info-panel org-page');
@@ -317,7 +278,7 @@ byId("reminder-jump").onclick=()=>openMobileTab("todos");
 function render() {
   document.body.dataset.tab=selected;
   const reminder=byId("reminder-jump");
-  if(reminder&&window.NXOrganizer){const n=NXOrganizer.reminderCount(organizerRows("todo"),organizerRows("memo"))+assistantItems().filter(x=>x.status==='active').length;reminder.hidden=!n||selected==='todos';reminder.textContent=`期限・リマインダー ${n}件 →`;}
+  if(reminder&&window.NXOrganizer){const n=NXOrganizer.reminderCount(organizerRows("todo"),organizerRows("memo"))+assistantItems().length;reminder.hidden=!n||selected==='todos';reminder.textContent=`期限・リマインダー ${n}件 →`;}
   const content = byId("content");
   content.replaceChildren();
   for (const button of byId("tabs").children) {
