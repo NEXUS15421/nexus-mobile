@@ -3,6 +3,8 @@ const byId = id => document.getElementById(id);
 const tabs = {feed:"タイムライン",tips:"TIPS",news:"ニュース",library:"ライブラリ",me:"マイページ"};
 let selected="feed", snapshot={news:[],personas:[]}, events=[], syncFolder=null;
 let writes=Promise.resolve();
+let onFeedbackSaved=()=>{};
+const drafts=new Map();
 const db = new Promise((resolve,reject)=>{
   const request=indexedDB.open("nexus-mobile-reader",1);
   request.onupgradeneeded=()=>request.result.createObjectStore("reader");
@@ -34,21 +36,30 @@ async function recordEvent(doc,author,kind,active,note) {
   if(events.length>=500){byId("status").textContent="評価500件を書き出し、PCで取り込んでください。";return}
   const next=[...events,{id:crypto.randomUUID(),doc,author,kind,active,...(note===undefined?{}:{note})}];
   try {
-    await store("events",next);events=next;render();
+    await store("events",next);events=next;render();onFeedbackSaved();
   } catch {byId("status").textContent="操作を端末に保存できませんでした。"}
 }
+function stateFor(doc,author,kind){
+  const current=events.findLast(row=>(kind==="follow"||row.doc===doc)&&row.author===author&&row.kind===kind);
+  if(current)return current.active;
+  if(kind==="follow")return (snapshot.follows||[]).includes(author);
+  return Boolean(snapshot.feedback?.find(row=>row.doc===doc&&row.author===author)?.flags?.includes(kind));
+}
 function controls(parent,doc,author) {
-  for(const [kind,label] of Object.entries({like:"いいね",save:"保存",...(author==="article"?{}:{follow:"フォロー"})})){
-    const current=events.findLast(row=>(kind==="follow"||row.doc===doc)&&row.author===author&&row.kind===kind);
+  for(const [kind,label] of Object.entries({like:"いいね",save:"保存",...(author==="article"?{read:"既読"}:{follow:"フォロー"})})){
+    const current=stateFor(doc,author,kind);
     const button=element("button",label,parent);
-    button.setAttribute("aria-pressed",String(Boolean(current?.active)));
-    button.onclick=()=>eventFor(doc,author,kind,!current?.active);
+    button.setAttribute("aria-pressed",String(current));
+    button.onclick=()=>eventFor(doc,author,kind,!current);
   }
   const details=element("details","",parent);
   element("summary","メモ",details);
-  const memo=element("textarea",events.findLast(row=>row.doc===doc&&row.author===author&&row.kind==="note")?.note,details);
+  const draftKey=JSON.stringify([doc,author]);
+  const memo=element("textarea",drafts.get(draftKey) ?? events.findLast(row=>row.doc===doc&&row.author===author&&row.kind==="note")?.note ?? snapshot.feedback?.find(row=>row.doc===doc&&row.author===author)?.note,details);
   memo.maxLength=500;memo.setAttribute("aria-label","メモ");
-  element("button","メモを保存",details).onclick=()=>eventFor(doc,author,"note",Boolean(memo.value.trim()),memo.value.trim());
+  if(drafts.has(draftKey))details.open=true;
+  memo.oninput=()=>drafts.set(draftKey,memo.value);
+  element("button","メモを保存",details).onclick=()=>{drafts.delete(draftKey);eventFor(doc,author,"note",Boolean(memo.value.trim()),memo.value.trim());};
 }
 function render() {
   const content=byId("content");
@@ -61,11 +72,12 @@ function render() {
       if(Array.isArray(persona.growth))for(const row of persona.growth)element("p","記憶統合 "+row.created,profile);
     }
     element("button","取り込み確認済みの評価をクリア",content).onclick=async()=>{
-      if(!confirm("PCで取り込み済みの評価を端末から削除しますか。"))return;
+      if(await store("drive-outbox")){byId("status").textContent="Driveへの同期確認待ちです。削除できません。";return;}
+      if(!confirm("PCで取り込み済みの評価を端末から削除しますか。未送信の操作も消えます。"))return;
       await store("events",[]);events=[];render();
     };
   } else {
-    const saved=new Set();
+    const saved=new Set((snapshot.feedback||[]).filter(row=>row.flags.includes("save")).map(row=>row.doc+"\t"+row.author));
     for(const row of events)if(row.kind==="save") {
       const key=row.doc+"\t"+row.author;
       if(row.active)saved.add(key);else saved.delete(key);
@@ -100,8 +112,10 @@ async function readSnapshot(file) {
   if(data.version!==1||!Array.isArray(data.news)||!Array.isArray(data.personas)||
       data.news.some(row=>!row||typeof row.id!=="string"||typeof row.title!=="string"||
         !Array.isArray(row.personas)||row.personas.some(person=>!person||typeof person.id!=="string"))||
-      data.personas.some(row=>!row||typeof row.name!=="string"))throw new Error();
-  await store("snapshot",data);snapshot=data;render();byId("status").textContent="同期データを読み込みました。";
+      data.personas.some(row=>!row||typeof row.name!=="string")||
+      (data.feedback!==undefined&&(!Array.isArray(data.feedback)||data.feedback.some(row=>!row||typeof row.doc!=="string"||typeof row.author!=="string"||!Array.isArray(row.flags))))||
+      (data.follows!==undefined&&!Array.isArray(data.follows)))throw new Error("同期データの形式を確認してください。");
+  if(JSON.stringify(data)!==JSON.stringify(snapshot)){await store("snapshot",data);snapshot=data;render();}byId("status").textContent="同期データを読み込みました。";
 }
 byId("import").onchange=async event=>{
   const file=event.target.files[0];
@@ -148,7 +162,7 @@ byId("save").onclick=async()=>{
   const url=URL.createObjectURL(blob), link=element("a");
   link.href=url;link.download=name;link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
 };
-Promise.all([store("snapshot"),store("events"),store("sync-folder")]).then(async([data,feedback,folder])=>{
+const readerReady=Promise.all([store("snapshot"),store("events"),store("sync-folder")]).then(async([data,feedback,folder])=>{
   if(data)snapshot=data;if(feedback)events=feedback;render();
   if(folder){
     syncFolder=folder;

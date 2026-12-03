@@ -2,16 +2,29 @@
 <html lang="ja">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; worker-src 'self'; manifest-src 'self'; img-src 'self'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://accounts.google.com/gsi/client https://apis.google.com https://*.googleapis.com; style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/; connect-src https://www.googleapis.com https://accounts.google.com/gsi/ https://*.googleapis.com; frame-src https://accounts.google.com/gsi/ https://docs.google.com https://drive.google.com https://*.googleapis.com; worker-src 'self'; manifest-src 'self'; img-src 'self' data: https://*.gstatic.com https://*.googleusercontent.com; base-uri 'none'; form-action 'none'">
 <link rel="stylesheet" href="./reader.css">
 <link rel="manifest" href="./manifest.webmanifest">
 <title>NEXUS Mobile</title>
 <header><h1>NEXUS Mobile</h1>
+<div class="drive-bar"><button id="drive-login" type="button">Google Drive に接続</button><button id="drive-refresh" type="button" disabled>同期</button></div>
+<details id="drive-settings"><summary>Drive 同期設定</summary>
+<label>OAuth クライアント ID<input id="drive-client" type="text" autocomplete="off" spellcheck="false"></label>
+<label>API キー<input id="drive-key" type="password" autocomplete="off" spellcheck="false"></label>
+<label>プロジェクト番号<input id="drive-project" type="text" inputmode="numeric" autocomplete="off"></label>
+<button id="drive-config-save" type="button">設定を保存</button>
+<button id="drive-pick-data" type="button" disabled>同期データを選択</button>
+<button id="drive-pick-events" type="button" disabled>events フォルダを選択</button>
+<button id="drive-disconnect" type="button">接続解除</button>
+<p>設定はこのブラウザ内に保存します。Googleの認証トークンは保存しません。</p>
+</details><p id="drive-status" role="status">Drive 未接続</p>
+<details><summary>手動同期（予備）</summary>
 <label>同期データを開く<input id="import" type="file" accept=".json,application/json"></label>
 <button id="connect" type="button" hidden>同期フォルダを接続・更新</button>
 <button id="save" type="button">評価ファイルを書き出す</button>
-<p id="status" role="status"></p></header>
+<p id="status" role="status"></p></details></header>
 <main id="content"></main>
 <nav id="tabs" aria-label="表示内容"></nav>
 <script src="./reader.js" defer></script>
+<script src="./drive.js" defer></script>
 </html>
