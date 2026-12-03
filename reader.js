@@ -150,7 +150,7 @@ function renderArticleCard(row, index, total) {
 }
 
 function attachSwipe(card) {
-  let startX = 0;
+  let startX = 0, startY = 0, axis = null;
   let currentX = 0;
   let dragging = false;
 
@@ -158,7 +158,10 @@ function attachSwipe(card) {
   const move = event => {
     if (!dragging) return;
     const p = point(event);
-    currentX = p.clientX - startX;
+    const dx=p.clientX-startX,dy=p.clientY-startY;
+    if(!axis && Math.max(Math.abs(dx),Math.abs(dy))>10)axis=Math.abs(dx)>Math.abs(dy)?'x':'y';
+    if(axis!=='x')return;
+    currentX=dx;
     card.style.transform = `translateX(${currentX}px) rotate(${currentX / 18}deg)`;
     card.style.opacity = String(Math.max(.58, 1 - Math.abs(currentX) / 260));
     if (event.cancelable && Math.abs(currentX) > 12) event.preventDefault();
@@ -193,9 +196,11 @@ function attachSwipe(card) {
     setTimeout(() => { card.style.transition = ""; }, 200);
   };
   const start = event => {
-    if (event.target.closest("button,textarea,input,summary,a")) return;
+    if (event.type === "pointerdown" && event.pointerType === "touch") return;
+    if (event.target.closest("button,textarea,input,summary,a,label")) return;
     const p = point(event);
     startX = p.clientX;
+    startY = p.clientY; axis=null;
     currentX = 0;
     dragging = true;
     card.classList.add("dragging");
@@ -209,7 +214,7 @@ function attachSwipe(card) {
   card.addEventListener("touchstart", start, {passive: true});
   card.addEventListener("touchmove", move, {passive: false});
   card.addEventListener("touchend", end, {passive: true});
-  card.addEventListener("touchcancel", end, {passive: true});
+  card.addEventListener("touchcancel", () => {currentX=0;end();}, {passive: true});
   card.addEventListener("pointerdown", start);
 }
 

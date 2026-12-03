@@ -33,7 +33,10 @@
     
   </header>
 
-  <div id="pull-status" role="status" aria-live="polite" hidden></div>
+  <div id="pull-status" data-phase="idle" aria-hidden="true">
+    <div class="pull-inner"><span class="pull-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v15m-6-6 6 6 6-6"/></svg></span><span class="pull-message" id="pull-message"></span></div>
+  </div>
+  <span class="visually-hidden" id="pull-announcement" role="status" aria-live="polite"></span>
   <main id="content"></main>
   <dialog id="settings-drawer" aria-label="設定・同期">
 <div class="org-toolbar"><h2>設定・同期</h2><button id="settings-close" type="button">閉じる</button></div>
@@ -44,7 +47,7 @@
   <p id="saved-setup-state">初回設定を確認しています。</p>
   <p id="sync-pending">PCの受領確認待ち：確認中</p>
   <button id="settings-sync-now" type="button" class="sync-action">今すぐ同期</button>
-  <label class="keep-connection"><input type="checkbox" id="wifi-only-sync" disabled> Wi-Fi接続時のみ同期</label>
+  <label class="keep-connection"><input type="checkbox" id="wifi-only-sync"> Wi-Fi接続時のみ同期</label>
   <p id="wifi-sync-state" class="settings-note" role="status">同期設定を読み込んでいます。</p>
   <p class="settings-note">設定はこの端末に自動保存します。接続種別を判別できないブラウザでは、安全のため同期を停止します。</p>
   <label class="keep-connection"><input type="checkbox" id="keep-drive-connection" disabled> この端末で接続を保持（有効期限内）</label>

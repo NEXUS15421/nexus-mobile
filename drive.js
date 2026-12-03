@@ -12,7 +12,7 @@ const sessionKey = 'nexus-drive-session-v1';
 const deviceKey = 'nexus-mobile-drive-device-session-v1';
 const backupKey = 'nexus-mobile-drive-config-v1';
 const wifiKey = 'nexus-mobile-wifi-only-v1';
-let wifiOnly = false, policyReady = false, policySaving = false, syncAbort = null;
+let wifiOnly = false, policyReady = false, policySaving = false, syncAbort = null, policyRevision = 0;
 const connection = () => navigator.connection || navigator.mozConnection || navigator.webkitConnection;
 function syncBlock(){
   if(!policyReady)return '同期設定を読み込んでいます。';
@@ -25,17 +25,30 @@ function syncBlock(){
   return 'Wi-Fi接続待ち・操作は端末に保存されています。';
 }
 function requireSyncNetwork(){const reason=syncBlock();if(reason)throw Error(reason);}
+// Local storage is the fast, authoritative device preference. IndexedDB retains
+// compatibility with earlier releases and provides a second persistence path.
+function policyStore(value){
+  let timer;
+  return Promise.race([store(wifiKey,value),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('保存領域の応答がありません。')),2500);})]).finally(()=>clearTimeout(timer));
+}
 async function loadSyncPolicy(){
-  // The preference is independent of OAuth and survives reconnect/config edits.
+  const revision=policyRevision;
+  const local=readLocal(wifiKey);
+  if(typeof local==='boolean'){
+    wifiOnly=local;policyReady=true;updateSyncPolicy();return;
+  }
   let saved;
-  try{saved=await store(wifiKey);}catch(_){saved=readLocal(wifiKey);if(typeof saved!=='boolean')throw Error('同期設定を読み込めません。');}
-  wifiOnly=typeof saved==='boolean'?saved:readLocal(wifiKey)===true;
+  try{saved=await policyStore();}catch(_){saved=true;} // fail closed if old setting cannot be read
+  if(revision!==policyRevision)return;
+  wifiOnly=typeof saved==='boolean'?saved:false;
   policyReady=true;
+  if(typeof saved==='boolean')writeLocal(wifiKey,wifiOnly);
+  updateSyncPolicy();
 }
 function updateSyncPolicy(){
   el('wifi-only-sync').checked=wifiOnly;
-  el('wifi-only-sync').disabled=!policyReady || policySaving;
-  el('wifi-sync-state').textContent=!policyReady?'同期設定を読み込んでいます。':
+  el('wifi-only-sync').disabled=false;
+  el('wifi-sync-state').textContent=policySaving?'同期設定を保存しています。':!policyReady?'同期設定を読み込んでいます。変更できます。':
     wifiOnly?(syncBlock() || 'Wi-Fi接続中・同期可能'):'Wi-Fi制限なし（モバイル通信でも同期します）';
 }
 function networkChanged(){
@@ -272,19 +285,28 @@ el("drive-config-save").onclick = async () => {
 };
 
 el('wifi-only-sync').onchange=async e=>{
-  if(!policyReady || policySaving)return;
+  const revision=++policyRevision;
   const previous=wifiOnly;
   wifiOnly=e.target.checked;
+  const desired=wifiOnly;
+  policyReady=true;
   policySaving=true;
   syncAbort?.abort();
-  update();
-  try{
-    await store(wifiKey,wifiOnly);
-    writeLocal(wifiKey,wifiOnly);
-  }catch(err){
-    wifiOnly=previous;policySaving=false;update();
-    msg('Wi-Fi同期設定を保存できませんでした。設定を変更して再試行してください。');return;
+  updateSyncPolicy();
+  // Do not wait for IndexedDB when localStorage is usable. Rapid taps remain possible.
+  const localSaved=writeLocal(wifiKey,desired);
+  if(localSaved){
+    policySaving=false;
+    policyStore(desired).catch(()=>{});
+  }else{
+    try{await policyStore(desired);}catch(_){
+      if(revision!==policyRevision)return;
+      wifiOnly=previous;policySaving=false;updateSyncPolicy();
+      el('wifi-sync-state').textContent='設定を保存できません。ブラウザの保存設定を確認してください。';
+      msg('Wi-Fi同期設定を保存できませんでした。');return;
+    }
   }
+  if(revision!==policyRevision)return;
   policySaving=false;update();
   msg(wifiOnly?'Wi-Fi接続時のみ同期する設定を保存しました。':'Wi-Fi制限を解除し、設定を保存しました。');
   networkChanged();
@@ -440,46 +462,72 @@ function autoBind() {
   el("settings-sync-now").onclick = syncNow;
   el("setup-sync-now").onclick = syncNow;
   el("settings-drive-login").onclick = () => el("drive-login").click();
-  let pull = null;
-  const pullStatus = el("pull-status");
-  function clearPull() { pull = null; pullStatus.hidden = true; }
-  function startPull(e) {
-    if (e.touches.length !== 1 || window.scrollY > 2 || e.target.closest("button,input,textarea,select,summary,a")) return;
-    pull = {x: e.touches[0].clientX, y: e.touches[0].clientY, d: 0};
+  let pull = null, refreshing = false, hideTimer;
+  const pullStatus = el('pull-status'), announcement=el('pull-announcement');
+  const threshold=64, maxDistance=88;
+  function showPull(phase, distance=0, message=''){
+    pullStatus.dataset.phase=phase;
+    pullStatus.style.setProperty('--pull-height',`${distance}px`);
+    pullStatus.style.setProperty('--pull-angle',`${Math.min(1,distance/threshold)*180}deg`);
+    pullStatus.style.setProperty('--pull-opacity',String(Math.min(1,distance/32)));
+    el('pull-message').textContent=message;
   }
-  function movePull(e) {
-    if (!pull || e.touches.length !== 1) return;
-    const t = e.touches[0], dy = t.clientY - pull.y;
-    if (Math.abs(t.clientX - pull.x) > Math.max(35, dy) || window.scrollY > 2 || dy < 0) { clearPull(); return; }
-    pull.d = dy;
-    if (dy > 16) {
-      pullStatus.hidden = false;
-      pullStatus.textContent = dy >= 80 ? "離して同期" : "↓ 引っ張って更新";
-      if (e.cancelable) e.preventDefault();
+  function resetPull(){pull=null;if(!refreshing)showPull('idle');}
+  function startPull(e){
+    if(refreshing || running || e.touches.length!==1 || window.scrollY>2 ||
+       document.querySelector('dialog[open]') || !e.target.closest('#content,.app-header') ||
+       e.target.closest('button,input,textarea,select,summary,a,label,[contenteditable]'))return;
+    clearTimeout(hideTimer);showPull('idle');
+    pull={x:e.touches[0].clientX,y:e.touches[0].clientY,d:0,active:false};
+  }
+  function movePull(e){
+    if(!pull)return;
+    if(e.touches.length!==1){resetPull();return;}
+    const t=e.touches[0], dx=t.clientX-pull.x, dy=t.clientY-pull.y;
+    if(!pull.active){
+      if(window.scrollY>2 || dy<-8 || (Math.abs(dx)>10 && Math.abs(dx)>dy)){resetPull();return;}
+      if(dy<12 || dy<Math.abs(dx)*1.2)return;
+      pull.active=true;
     }
+    if(e.cancelable)e.preventDefault();
+    pull.d=Math.max(0,Math.min(maxDistance,(dy-8)*.58));
+    showPull(pull.d>=threshold?'armed':'pulling',pull.d);
   }
-  function endPull() {
-    const refresh = pull && pull.d >= 80;
-    clearPull();
-    if (!refresh || running) return;
-    const reason=syncBlock();if(reason){msg(reason);return;}
-    if (!connected()) {
-      if (validConfig(config)) el("drive-login").click();
-      else msg("Drive 同期設定を完了してください。");
+  function showPullMessage(message){
+    announcement.textContent=message;
+    showPull('message',54,message);
+    hideTimer=setTimeout(()=>showPull('idle'),2600);
+  }
+  async function endPull(){
+    const refresh=pull?.active && pull.d>=threshold;
+    pull=null;
+    if(!refresh || running){resetPull();return;}
+    const reason=syncBlock();
+    if(reason){msg(reason);showPullMessage(reason);return;}
+    if(!connected()){
+      showPullMessage('Driveへの接続が必要です。');
+      if(validConfig(config))el('drive-login').click();else msg('Drive 同期設定を完了してください。');
       return;
     }
-    if (!config.data) { msg("同期データを選択してください。"); return; }
-    sync();
+    if(!config.data){msg('同期データを選択してください。');showPullMessage('同期データを選択してください。');return;}
+    refreshing=true;showPull('refreshing',54);announcement.textContent='同期中';
+    try{await sync();}finally{
+      refreshing=false;
+      announcement.textContent=el('drive-status').textContent;
+      const status=el('drive-status').textContent;
+      if(status.startsWith('同期完了') || status.startsWith('Driveへ送信済み') || status.startsWith('PCからの受信のみ完了'))showPull('idle');
+      else showPullMessage(status);
+    }
   }
-  document.addEventListener("touchstart", startPull, {passive: true});
-  document.addEventListener("touchmove", movePull, {passive: false});
-  document.addEventListener("touchend", endPull, {passive: true});
-  document.addEventListener("touchcancel", clearPull, {passive: true});
+  document.addEventListener('touchstart',startPull,{passive:true});
+  document.addEventListener('touchmove',movePull,{passive:false});
+  document.addEventListener('touchend',endPull,{passive:true});
+  document.addEventListener('touchcancel',resetPull,{passive:true});
 }
 
 onFeedbackSaved = () => { showPending(); clearTimeout(queuedTimer); queuedTimer = setTimeout(sync, 1500); };
-readerReady.then(async () => {
-  await loadSyncPolicy();
+const syncPolicyReady=loadSyncPolicy();
+Promise.all([readerReady,syncPolicyReady]).then(async () => {
   await loadConfig();
   protectStorage();
   el("drive-client").value = config.client || "";
