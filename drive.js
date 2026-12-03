@@ -23,6 +23,29 @@ function setPill(state, text) {
 
 function msg(text) {
   el("drive-status").textContent = text;
+  el("sync-overview-status").textContent = text;
+}
+function settingsShow() {
+  if (!el("settings-drawer").open) el("settings-drawer").showModal();
+  el("drive-settings").open = true;
+}
+function setupState(id, ok, text) {
+  const node = el(id);
+  node.textContent = text || (ok ? "設定済み" : "未設定");
+  node.className = ok ? "step-ok" : "step-wait";
+}
+let pendingRevision = 0;
+async function showPending() {
+  const revision = ++pendingRevision;
+  try {
+    const batch = await store("drive-outbox");
+    if (revision !== pendingRevision) return;
+    const sentIds = new Set(batch?.sent ? batch.ids : []);
+    const sent = events.filter(e => sentIds.has(e.id)).length;
+    el("sync-pending").textContent = `未送信：${events.length - sent}件 / PC受領確認待ち：${sent}件`;
+  } catch (_) {
+    if (revision === pendingRevision) el("sync-pending").textContent = "端末の送信状況を確認できません。";
+  }
 }
 
 function update() {
@@ -31,12 +54,22 @@ function update() {
   login.disabled = !validConfig(config) || running || connected();
   login.classList.toggle("hidden", connected());
   el("drive-config-save").disabled = running;
-  el("drive-refresh").disabled = !validConfig(config) || running;
+  el("drive-refresh").disabled = running;
+  el("settings-sync-now").disabled = running;
+  el("setup-sync-now").disabled = running;
+  el("settings-drive-login").disabled = login.disabled;
+  el("settings-drive-login").textContent = connected() ? "接続済み" : "Google Driveに接続・再接続";
+  setupState("step-config", validConfig(config));
+  setupState("step-auth", connected(), connected() ? "接続済み" : "未接続");
+  setupState("step-data", Boolean(config.data), config.data ? "選択済み" : "未選択");
+  setupState("step-events", Boolean(config.events), config.events ? "選択済み" : "未選択");
+  showPending();
   for (const k of ["data", "events"]) el("drive-pick-" + k).disabled = !connected() || running;
 
   if (!navigator.onLine) setPill("is-offline", "オフライン");
   else if (running) setPill("is-syncing", "同期中");
-  else if (connected()) setPill("is-online", config.data ? "接続中" : "接続済み");
+  else if (connected() && (!config.data || !config.events)) setPill("is-offline", "設定途中");
+  else if (connected()) setPill("is-online", "接続中");
   else if (validConfig(config)) setPill("is-offline", "未接続");
   else setPill("is-offline", "要設定");
 }
@@ -83,6 +116,7 @@ async function loadPicker() {
 }
 
 async function choose(kind) {
+  let returnToSettings = false;
   try {
     await loadPicker();
     if (!connected()) throw Error("再接続してください。");
@@ -96,6 +130,7 @@ async function choose(kind) {
       .setAppId(config.project)
       .setOrigin(location.origin)
       .setCallback(async data => {
+        if (data.action === p.Action.CANCEL) { if (returnToSettings) settingsShow(); return; }
         if (data.action !== p.Action.PICKED) return;
         try {
           const selected = await meta(data.docs[0].id);
@@ -111,12 +146,16 @@ async function choose(kind) {
           }
           config[kind] = selected.id;
           await persist();
-          msg("選択を保存しました。");
-          await sync();
+          msg(kind === "data" ? "受信用ファイルを選択しました。次に送信用フォルダを選んでください。" : "送信用フォルダを選択しました。");
+          if (config.data && config.events) await sync();
         } catch (e) { msg(errorText(e)); }
+        finally { if (returnToSettings) settingsShow(); }
       }).build();
+    // Native modal dialogs are in the browser top layer, above the Picker iframe.
+    returnToSettings = el("settings-drawer").open;
+    if (returnToSettings) el("settings-drawer").close();
     picker.setVisible(true);
-  } catch (e) { msg(errorText(e)); }
+  } catch (e) { msg(errorText(e)); if (returnToSettings) settingsShow(); }
 }
 
 el("drive-config-save").onclick = async () => {
@@ -127,11 +166,11 @@ el("drive-config-save").onclick = async () => {
     return;
   }
   if (next.client === config.client && next.project === config.project) Object.assign(next, {data: config.data, events: config.events});
-  revokeLocal();
+  if (next.client !== config.client || next.project !== config.project || next.key !== config.key) revokeLocal();
   config = next;
   await persist();
   warm();
-  msg("設定を保存しました。Google Drive に接続してください。");
+  msg(connected() ? "設定を保存しました。" : "設定を保存しました。ステップ2でGoogle Driveに接続してください。");
 };
 
 el("drive-login").onclick = () => {
@@ -153,11 +192,10 @@ el("drive-login").onclick = () => {
         expires = Date.now() + Number(r.expires_in || 0) * 1000;
         rememberSession();
         update();
-        if (config.data) await sync();
+        if (config.data && config.events) await sync();
         else {
-          el("drive-settings").open = true;
-          if(!el("settings-drawer").open)el("settings-drawer").showModal();
-          msg("接続しました。同期データを選択してください。");
+          settingsShow();
+          msg(config.data ? "接続しました。ステップ4で送信用フォルダを選んでください。" : "接続しました。ステップ3で受信用ファイルを選んでください。");
         }
       },
       error_callback: () => msg("認証画面を開けませんでした。Safari/Chromeで再試行してください。")
@@ -230,7 +268,7 @@ async function sync() {
     if (batch && await acknowledge(batch, snapshot.receipts?.[batch.name])) batch = null;
     await writes;
     if (!config.events) {
-      msg("閲覧同期完了。評価を同期するにはeventsフォルダを選択してください。");
+      msg("PCからの受信のみ完了。メモ・TODOをPCに送るにはステップ4の送信用フォルダを選んでください。");
       return;
     }
     if (!batch && events.length) {
@@ -248,8 +286,7 @@ async function sync() {
       await store("drive-outbox", batch);
     }
     if (batch && !batch.sent) await upload(batch);
-    el("drive-settings").open = false;
-    msg(batch ? `閲覧同期完了・操作${batch.ids.length}件はPC取り込み確認待ち（端末に保持）` : `同期完了 ${new Date().toLocaleTimeString("ja-JP")}`);
+    msg(batch ? `Driveへ送信済み：${batch.ids.length}件。PCの取り込み確認を待っています。` : `同期完了 ${new Date().toLocaleTimeString("ja-JP")}`);
   } catch (e) {
     msg(errorText(e));
   } finally {
@@ -260,7 +297,17 @@ async function sync() {
 
 autoBind();
 function autoBind() {
-  el("drive-refresh").onclick = ()=>{if(!connected()){el("drive-login").click();return;}if(!config.data){if(!el("settings-drawer").open)el("settings-drawer").showModal();el("drive-settings").open=true;return;}sync();};
+  const syncNow = () => {
+    if (!validConfig(config)) { settingsShow(); msg("ステップ1の設定を保存してください。"); return; }
+    if (!navigator.onLine) { msg("オフラインです。操作は端末に保存されています。"); return; }
+    if (!connected()) { settingsShow(); el("drive-login").click(); return; }
+    if (!config.data || !config.events) { settingsShow(); msg(config.data ? "ステップ4で送信用フォルダを選んでください。" : "ステップ3で受信用ファイルを選んでください。"); return; }
+    sync();
+  };
+  el("drive-refresh").onclick = syncNow;
+  el("settings-sync-now").onclick = syncNow;
+  el("setup-sync-now").onclick = syncNow;
+  el("settings-drive-login").onclick = () => el("drive-login").click();
   let pull = null;
   const pullStatus = el("pull-status");
   function clearPull() { pull = null; pullStatus.hidden = true; }
@@ -298,7 +345,7 @@ function autoBind() {
   document.addEventListener("touchcancel", clearPull, {passive: true});
 }
 
-onFeedbackSaved = () => { clearTimeout(queuedTimer); queuedTimer = setTimeout(sync, 1500); };
+onFeedbackSaved = () => { showPending(); clearTimeout(queuedTimer); queuedTimer = setTimeout(sync, 1500); };
 readerReady.then(async () => {
   config = await store("drive-config") || {};
   el("drive-client").value = config.client || "";
@@ -314,6 +361,7 @@ readerReady.then(async () => {
     msg("Drive 同期設定を入力してください。");
   }
   update();
+  if(validConfig(config) && config.data && config.events) el("drive-settings").open = false;
 }).catch(() => msg("端末の保存領域を開けませんでした。"));
 setInterval(() => {
   if (token && !connected()) {
