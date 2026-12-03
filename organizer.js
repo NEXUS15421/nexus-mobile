@@ -6,14 +6,45 @@
   const today=()=>new Date(Date.now()+9*3600000).toISOString().slice(0,10);
   const occurrence=(r,day=today())=>{if(r.start&&r.start>day)return null;if(r.repeat==='once')return 'once';if(r.repeat==='daily')return day;return r.repeat==='weekly'&&r.weekdays.includes((new Date(day+'T00:00:00Z').getUTCDay()+6)%7)?day:null;};
   const due=(r,day=today())=>{const o=occurrence(r,day);return o!==null&&!r.completed.includes(o);};
-  const order=(a,b)=>(a.time||'99:99').localeCompare(b.time||'99:99')||(a.start||'').localeCompare(b.start||'')||a.title.localeCompare(b.title,'ja');
-  const schedule=r=>[r.repeat==='daily'?'毎日':r.repeat==='weekly'?r.weekdays.map(x=>days[x]).join('・')+'曜日':r.start||'期限なし',r.time,r.repeat!=='once'&&r.start?'開始 '+r.start:''].filter(Boolean).join(' · ');
+  const order=(a,b)=>(a.deadline||'9999-99-99').localeCompare(b.deadline||'9999-99-99')||(a.time||'99:99').localeCompare(b.time||'99:99')||(a.start||'').localeCompare(b.start||'')||a.title.localeCompare(b.title,'ja');
+  const schedule=r=>[r.repeat==='daily'?'毎日':r.repeat==='weekly'?r.weekdays.map(x=>days[x]).join('・')+'曜日':r.deadline?'期限 '+r.deadline:r.start||'期限なし',r.time,r.repeat!=='once'&&r.start?'開始 '+r.start:''].filter(Boolean).join(' · ');
+  // Local extraction: only a single unambiguous full date in a deadline/reminder context.
+  function candidate(text){
+    const raw=String(text||'').normalize('NFKC');
+    if(!/(?:まで|期限|締[め切]切?|締切|リマインド|忘れず|忘れないよう|提出日|登録日)/u.test(raw))return null;
+    const dates=new Set();
+    for(const m of raw.matchAll(/(?<![0-9])([0-9]{4})(?:[年\/.-])([0-9]{1,2})(?:[月\/.-])([0-9]{1,2})(?:日)?(?![0-9])/gu)){
+      const d=m[1]+'-'+m[2].padStart(2,'0')+'-'+m[3].padStart(2,'0');const t=new Date(d+'T00:00:00Z');
+      if(!Number.isFinite(+t)||t.toISOString().slice(0,10)!==d)return null;dates.add(d);
+    }
+    if(dates.size!==1)return null;return [...dates][0];
+  }
+  const daysUntil=(date,day=today())=>Math.round((Date.parse(date+'T00:00:00Z')-Date.parse(day+'T00:00:00Z'))/86400000);
+  const deadlineLabel=d=>{const n=daysUntil(d);return n<0?`${-n}日超過`:n===0?'今日が期限':`あと${n}日`;};
+  function memoSeed(m){const deadline=candidate(m.title+'\n'+m.body);if(!deadline)return null;const title=(m.title&&m.title!=='無題'?m.title:m.body.replace(/\s+/g,' ').trim()).slice(0,200);return {title,deadline,source_memo_id:m.id};}
+  function completionEffect(rect){
+    const fx=el('div','✓',document.body,'org-complete-fx');fx.setAttribute('role','status');fx.setAttribute('aria-label','タスクを完了しました');
+    fx.style.left=(rect.left+rect.width/2)+'px';fx.style.top=(rect.top+rect.height/2)+'px';setTimeout(()=>fx.remove(),950);
+  }
+  function reminderCount(tasks,memos){const linked=new Set(tasks.map(r=>r.source_memo_id).filter(Boolean));return tasks.filter(r=>r.deadline&&r.repeat==='once'&&!r.completed.includes('once')&&daysUntil(r.deadline)<=7).length+memos.filter(m=>!linked.has(m.id)&&memoSeed(m)).length;}
+  function reminders(parent,tasks,memos,change,opts={}){
+    const alerts=tasks.filter(r=>r.deadline&&r.repeat==='once'&&!r.completed.includes('once')).sort(order);
+    const linked=new Set(tasks.map(r=>r.source_memo_id).filter(Boolean));
+    const suggestions=memos.filter(m=>!linked.has(m.id)).map(m=>({m,seed:memoSeed(m)})).filter(x=>x.seed).sort((a,b)=>a.seed.deadline.localeCompare(b.seed.deadline));
+    const shown=opts.compact?alerts.filter(r=>daysUntil(r.deadline)<=7).slice(0,3):alerts;
+    const proposed=opts.compact?suggestions.slice(0,2):suggestions;
+    if(!shown.length&&!proposed.length)return;
+    const panel=el('section',null,parent,'org-reminders');el('h4','リマインダー',panel);
+    for(const r of shown){const row=el('div',null,panel,'org-reminder-row');const info=el('div',null,row);el('strong',r.title,info);el('small',r.deadline+' · '+deadlineLabel(r.deadline),info,daysUntil(r.deadline)<=0?'org-urgent':'org-due');}
+    for(const {m,seed} of proposed){const row=el('div',null,panel,'org-reminder-row org-suggestion');const info=el('div',null,row);el('strong',seed.title,info);el('small','メモから期限候補 '+seed.deadline+' · '+deadlineLabel(seed.deadline),info);if(m.body&&m.title!=='無題')el('small',m.body.replace(/\s+/g,' ').slice(0,120),info);button('確認・登録',row,()=>taskEditor(null,change,seed));}
+    if(opts.compact&&suggestions.length>proposed.length)el('small',`ほか ${suggestions.length-proposed.length} 件の期限候補`,panel,'org-muted');
+  }
   function line(parent,r,change,edit,compact=false){
     const wrap=el('div',null,parent,'org-line'),occ=occurrence(r), done=occ!==null&&r.completed.includes(occ), label=el('label',null,wrap,'org-check');
     const cb=el('input',null,label);cb.type='checkbox';cb.checked=done;cb.disabled=occ===null;cb.setAttribute('aria-label',r.title+' の完了');
     const content=el('span',null,label,'org-text');el('strong',r.title,content,done?'org-done':'');if(!compact)el('small',schedule(r),content);
-    else if(r.time)el('small',r.time,content);
-    if(occ!==null)cb.onchange=async()=>{cb.disabled=true;const before=!cb.checked;try{if(!await change({action:'complete',id:r.id,revision:r.revision,occurrence:occ,active:cb.checked}))cb.checked=before;}catch(e){cb.checked=before;alert(e.message||"保存できませんでした。");}finally{cb.disabled=false;}};
+    else if(r.deadline||r.time)el('small',[r.deadline?deadlineLabel(r.deadline):'',r.time].filter(Boolean).join(' · '),content);
+    if(occ!==null)cb.onchange=async()=>{cb.disabled=true;const before=!cb.checked, active=cb.checked, rect=cb.getBoundingClientRect();try{if(!await change({action:'complete',id:r.id,revision:r.revision,occurrence:occ,active}))cb.checked=before;else if(active)completionEffect(rect);}catch(e){cb.checked=before;alert(e.message||"保存できませんでした。");}finally{cb.disabled=false;}};
     if(edit)button('編集',wrap,()=>edit(r));return wrap;
   }
   function dialog(title,submit,remove){
@@ -25,15 +56,15 @@
     return {d,form,status,controls,show(){form.append(status,controls);d.showModal();}};
   }
   function input(parent,label,type,value){const l=el('label',label,parent,'org-field'),n=el('input',null,l);n.type=type;n.value=value||'';return n;}
-  function taskEditor(row,change){
-    let title,repeat,start,time,week;const ui=dialog(row?'TODOを編集':'新しいTODO',()=>{const weekdays=week.filter(x=>x.checked).map(x=>Number(x.value));if(repeat.value==='weekly'&&!weekdays.length)throw Error('曜日を1つ以上選択してください。');if(repeat.value==='once'&&time.value&&!start.value)throw Error('時刻を設定する場合は日付を指定してください。');return change({action:row?'save':'create',...(row?{id:row.id,revision:row.revision}:{}),title:title.value,repeat:repeat.value,start:start.value,time:time.value,weekdays});},row?()=>change({action:'delete',id:row.id,revision:row.revision}):null);
-    title=input(ui.form,'やること','text',row?.title);title.required=true;title.maxLength=200;
+  function taskEditor(row,change,seed={}){
+    let title,repeat,start,time,week,deadline;const ui=dialog(row?'TODOを編集':'新しいTODO',()=>{const weekdays=week.filter(x=>x.checked).map(x=>Number(x.value));if(repeat.value==='weekly'&&!weekdays.length)throw Error('曜日を1つ以上選択してください。');if(repeat.value==='once'&&time.value&&!start.value&&!deadline.value)throw Error('時刻を設定する場合は日付を指定してください。');return change({action:row?'save':'create',...(row?{id:row.id,revision:row.revision}:{}),title:title.value,repeat:repeat.value,start:start.value,time:time.value,weekdays,deadline:repeat.value==='once'?deadline.value:'',source_memo_id:row?.source_memo_id||seed.source_memo_id||''});},row?()=>change({action:'delete',id:row.id,revision:row.revision}):null);
+    title=input(ui.form,'やること','text',row?.title||seed.title);title.required=true;title.maxLength=200;
     const l=el('label','繰り返し',ui.form,'org-field');repeat=el('select',null,l);repeat.setAttribute('aria-label','繰り返し');for(const [value,text] of [['once','一回限り'],['daily','毎日'],['weekly','曜日指定']]){const o=el('option',text,repeat);o.value=value;}repeat.value=row?.repeat||'once';
     const w=el('div',null,ui.form,'org-week');week=days.map((day,i)=>{const l=el('label',null,w);const cb=el('input',null,l);cb.type='checkbox';cb.value=String(i);cb.checked=row?.weekdays?.includes(i)||false;l.append(document.createTextNode(day));return cb;});
-    start=input(ui.form,'日付／繰り返し開始日（任意）','date',row?.start);time=input(ui.form,'時刻（任意・日本時間）','time',row?.time);const toggle=()=>w.hidden=repeat.value!=='weekly';repeat.onchange=toggle;toggle();ui.show();
+    start=input(ui.form,'日付／繰り返し開始日（任意）','date',row?.start);time=input(ui.form,'時刻（任意・日本時間）','time',row?.time);deadline=input(ui.form,'期限（任意・一回限り）','date',row?.deadline||seed.deadline);const detect=button('文章から期限を抽出',ui.form,()=>{const d=candidate(title.value);if(d){repeat.value='once';deadline.value=d;toggle();ui.status.textContent='期限候補を入力しました。確認して保存してください。';}else ui.status.textContent='明確な期限を1件検出できませんでした。日付を指定してください。';});const toggle=()=>{w.hidden=repeat.value!=='weekly';deadline.parentElement.hidden=repeat.value!=='once';};repeat.onchange=toggle;let autoDate='';title.addEventListener('change',()=>{const d=candidate(title.value);if(repeat.value==='once'&&(!deadline.value||deadline.value===autoDate)){deadline.value=d||'';autoDate=d||'';if(d)ui.status.textContent='期限候補を入力しました。日付を確認してください。';}});deadline.addEventListener('input',()=>{autoDate='';});toggle();ui.show();
   }
   function memoEditor(row,change){let title,body,pinned;const ui=dialog(row?'メモを編集':'新しいメモ',()=>{if(new TextEncoder().encode(body.value).length>500000)throw Error('本文は500KB以内です。');return change({action:row?'save':'create',...(row?{id:row.id,revision:row.revision}:{}),title:title.value,body:body.value,pinned:pinned.checked});},row?()=>change({action:'delete',id:row.id,revision:row.revision}):null);title=input(ui.form,'タイトル','text',row?.title==='無題'?'':row?.title);title.maxLength=200;const l=el('label','本文',ui.form,'org-field');body=el('textarea',null,l);body.rows=9;body.value=row?.body||'';const p=el('label',null,ui.form,'org-check');pinned=el('input',null,p);pinned.type='checkbox';pinned.checked=Boolean(row?.pinned);p.append(document.createTextNode('固定する'));ui.show();}
-  function taskList(parent,rows,change,opts={}){parent.replaceChildren();const toolbar=el('div',null,parent,'org-toolbar');el('h3',opts.compact?'今日のTODO':'やることリスト',toolbar);if(opts.compact){if(opts.open)button('すべて見る',toolbar,opts.open);if(opts.memo)button('メモ',toolbar,opts.memo);}else button('＋ 新規TODO',toolbar,()=>taskEditor(null,change));const pending=rows.filter(r=>due(r)).sort(order), all=rows.filter(r=>!due(r)).sort(order);const list=el('div',null,parent,'org-items');if(!pending.length)el('p','今日の未完了TODOはありません。',list,'org-muted');for(const r of (opts.compact?pending.slice(0,4):pending))line(list,r,change,opts.compact?null:r=>taskEditor(r,change),opts.compact);if(opts.compact){if(pending.length>4)el('small',`ほか ${pending.length-4}件`,parent,'org-muted');return;}const details=el('details',null,parent,'org-other');el('summary',`完了・今後の予定 (${all.length})`,details);for(const r of all)line(details,r,change,r=>taskEditor(r,change));}
-  function memoList(parent,rows,change){parent.replaceChildren();const toolbar=el('div',null,parent,'org-toolbar');el('h2','メモ',toolbar);button('＋ 新規メモ',toolbar,()=>memoEditor(null,change));const search=el('input',null,parent);search.type='search';search.placeholder='メモを検索';search.setAttribute('aria-label','メモ検索');const grid=el('div',null,parent,'org-memo-grid');const draw=()=>{grid.replaceChildren();const filtered=rows.filter(r=>(r.title+'\n'+r.body).toLowerCase().includes(search.value.toLowerCase())).sort((a,b)=>Number(b.pinned)-Number(a.pinned)||(b.modified||'').localeCompare(a.modified||''));for(const r of filtered){const card=button('',grid,()=>memoEditor(r,change));card.className='org-memo-card';el('strong',(r.pinned?'◆ ':'')+(r.title||'無題'),card);el('p',r.body||'（空のメモ）',card);}if(!filtered.length)el('p','メモがありません。',grid,'org-muted');};search.oninput=draw;draw();}
-  window.NXOrganizer={today,occurrence,due,taskList,memoList,taskEditor,memoEditor};
+  function taskList(parent,rows,change,opts={}){parent.replaceChildren();const toolbar=el('div',null,parent,'org-toolbar');el('h3',opts.compact?'今日のTODO':'やることリスト',toolbar);if(opts.compact){if(opts.open)button('すべて見る',toolbar,opts.open);if(opts.memo)button('メモ',toolbar,opts.memo);}else button('＋ 新規TODO',toolbar,()=>taskEditor(null,change));if(opts.memos)reminders(parent,rows,opts.memos,change,opts);const pending=rows.filter(r=>due(r)).sort(order), all=rows.filter(r=>!due(r)).sort(order);const list=el('div',null,parent,'org-items');if(!pending.length)el('p','今日の未完了TODOはありません。',list,'org-muted');for(const r of (opts.compact?pending.slice(0,4):pending))line(list,r,change,opts.compact?null:r=>taskEditor(r,change),opts.compact);if(opts.compact){if(pending.length>4)el('small',`ほか ${pending.length-4}件`,parent,'org-muted');return;}const details=el('details',null,parent,'org-other');el('summary',`完了・今後の予定 (${all.length})`,details);for(const r of all)line(details,r,change,r=>taskEditor(r,change));}
+  function memoList(parent,rows,change){parent.replaceChildren();const toolbar=el('div',null,parent,'org-toolbar');el('h2','メモ',toolbar);button('＋ 新規メモ',toolbar,()=>memoEditor(null,change));const search=el('input',null,parent);search.type='search';search.placeholder='メモを検索';search.setAttribute('aria-label','メモ検索');const grid=el('div',null,parent,'org-memo-grid');const draw=()=>{grid.replaceChildren();const filtered=rows.filter(r=>(r.title+'\n'+r.body).toLowerCase().includes(search.value.toLowerCase())).sort((a,b)=>Number(b.pinned)-Number(a.pinned)||(b.modified||'').localeCompare(a.modified||''));for(const r of filtered){const card=button('',grid,()=>memoEditor(r,change));card.className='org-memo-card';el('strong',(r.pinned?'◆ ':'')+(r.title||'無題'),card);el('p',r.body||'（空のメモ）',card);const seed=memoSeed(r);if(seed)el('small','期限候補 '+seed.deadline,card,'org-due');}if(!filtered.length)el('p','メモがありません。',grid,'org-muted');};search.oninput=draw;draw();}
+  window.NXOrganizer={today,occurrence,due,taskList,memoList,taskEditor,memoEditor,candidate,memoSeed,reminders,reminderCount};
 })();

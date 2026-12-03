@@ -295,7 +295,7 @@ function drawMobileOrganizer(content){
   if(!window.NXOrganizer){element('p','画面を再読み込みしてください。',content);return;}
   const entity=selected==='memos'?'memo':'todo', box=element('section','',content,'info-panel org-page');
   if(entity==='memo')NXOrganizer.memoList(box,organizerRows(entity),fields=>saveMobileOrganizer(entity,fields));
-  else NXOrganizer.taskList(box,organizerRows(entity),fields=>saveMobileOrganizer(entity,fields));
+  else NXOrganizer.taskList(box,organizerRows(entity),fields=>saveMobileOrganizer(entity,fields),{memos:organizerRows("memo")});
   const count=events.filter(e=>e.kind==='organizer').length;
   element('p',count?`端末に保存済み · PCの確認待ち ${count}件`:'端末内のデータを表示中',box,'org-muted');
   if(snapshot.organizer?.notices?.length)element('p',snapshot.organizer.notices.at(-1),box,'org-muted');
@@ -303,7 +303,11 @@ function drawMobileOrganizer(content){
 }
 // Keep navigation compact: supplementary pages and Drive settings in a dialog.
 function openMobileTab(key){selected=key;render();window.scrollTo(0,0);}
+byId("reminder-jump").onclick=()=>openMobileTab("todos");
 function render() {
+  document.body.dataset.tab=selected;
+  const reminder=byId("reminder-jump");
+  if(reminder&&window.NXOrganizer){const n=NXOrganizer.reminderCount(organizerRows("todo"),organizerRows("memo"));reminder.hidden=!n||selected==='todos';reminder.textContent=`期限・リマインダー ${n}件 →`;}
   const content = byId("content");
   content.replaceChildren();
   for (const button of byId("tabs").children) {

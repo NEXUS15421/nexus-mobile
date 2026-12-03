@@ -5,6 +5,7 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://accounts.google.com/gsi/client https://apis.google.com https://*.googleapis.com; style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/; connect-src https://www.googleapis.com https://accounts.google.com/gsi/ https://*.googleapis.com; frame-src https://accounts.google.com/gsi/ https://docs.google.com https://drive.google.com https://*.googleapis.com; worker-src 'self'; manifest-src 'self'; img-src 'self' data: https://*.gstatic.com https://*.googleusercontent.com; base-uri 'none'; form-action 'none'">
 <link rel="stylesheet" href="./reader.css">
 <link rel="manifest" href="./manifest.webmanifest">
+<meta name="theme-color" content="#164d79">
 <title>NEXUS Mobile</title>
 <body>
   <div class="bg-orb orb-a"></div>
@@ -26,6 +27,7 @@
       <button type="button" class="ghost-button" id="settings-open">その他・設定</button>
     </div>
 
+    <button id="reminder-jump" class="reminder-jump" type="button" hidden></button>
     <p id="drive-status" class="status-text" role="status">Drive 未接続</p>
 
     
