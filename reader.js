@@ -293,7 +293,7 @@ function saveMobileOrganizer(entity,fields){
   writes=pending.catch(()=>{});return pending;
 }
 function assistantItems(){
-  const a=snapshot.organizer?.assistant;if(!a)return [];const today=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Tokyo',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());const items=[...(Array.isArray(a.report_reminders)?a.report_reminders.filter(x=>x?.report_end<=today&&today<=x.visible_until):[]),...(Array.isArray(a.items)?a.items:[])];
+  const a=snapshot.organizer?.assistant;if(!a)return [];const today=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Tokyo',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());const items=[...(Array.isArray(a.report_reminders)?a.report_reminders.filter(x=>x?.report_end<=today&&(!x.visible_until||today<=x.visible_until)):[]),...(Array.isArray(a.items)?a.items:[])];
   // Changes awaiting PC interpretation invalidate the previously exported result.
   const changed=new Set(events.filter(e=>e.kind==='organizer'&&['create','save','delete'].includes(e.data?.action)).map(e=>e.data.id));
   const completed=new Set(organizerRows('todo').filter(t=>t.repeat==='once'&&t.completed?.includes('once')).map(t=>t.id));
