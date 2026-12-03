@@ -7,7 +7,6 @@ let events = [];
 let syncFolder = null;
 let writes = Promise.resolve();
 let onFeedbackSaved = () => {};
-const drafts = new Map();
 const deckIndex = {feed: 0, tips: 0, news: 0, library: 0};
 
 const db = new Promise((resolve, reject) => {
@@ -52,13 +51,6 @@ function stateFor(doc, author, kind) {
   return Boolean(feedbackRows().find(row => row.doc === doc && row.author === author)?.flags?.includes(kind));
 }
 
-function noteFor(doc, author) {
-  const draftKey = JSON.stringify([doc, author]);
-  if (drafts.has(draftKey)) return drafts.get(draftKey);
-  const local = events.findLast(row => row.doc === doc && row.author === author && row.kind === "note");
-  if (local?.note !== undefined) return local.note;
-  return feedbackRows().find(row => row.doc === doc && row.author === author)?.note || "";
-}
 
 function eventFor(doc, author, kind, active, note) {
   writes = writes.then(() => recordEvent(doc, author, kind, active, note));
@@ -138,8 +130,16 @@ function renderArticleCard(row, index, total) {
   const stack = element("div", "", shell, "slot-stack");
   const card = element("article", "", stack, "swipe-card current");
   card.dataset.doc = row.id;
-  element("span", labelForRow(row), card, "card-kicker");
-  element("h2", row.title, card, "card-title");
+  const head = element("div", "", card, "card-head");
+  const headMain = element("div", "", head, "card-head-main");
+  element("span", labelForRow(row), headMain, "card-kicker");
+  element("h2", row.title, headMain, "card-title");
+  const saved = stateFor(row.id, "article", "save");
+  const saveButton = element("button", "", head, "bookmark-button" + (saved ? " is-saved" : ""));
+  saveButton.type = "button";
+  saveButton.setAttribute("aria-label", saved ? "保存済み" : "保存");
+  saveButton.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4h12a1 1 0 0 1 1 1v15l-7-4-7 4V5a1 1 0 0 1 1-1z"></path></svg>';
+  saveButton.onclick = () => eventFor(row.id, "article", "save", !saved);
   const meta = element("div", "", card, "card-meta");
   element("span", row.date || "日付未設定", meta);
   if (row.source) element("span", row.source, meta);
@@ -163,30 +163,7 @@ function renderArticleCard(row, index, total) {
     }
   }
 
-  const actions = element("div", "", card, "card-actions");
-  const saved = stateFor(row.id, "article", "save");
-  const saveButton = element("button", saved ? "保存済み" : "保存", actions, "save-button" + (saved ? " is-saved" : ""));
-  saveButton.onclick = () => eventFor(row.id, "article", "save", !saved);
-  const memoToggle = element("button", "メモ", actions);
-  const nextHint = element("span", "保存したら左右にスワイプ", actions);
-  nextHint.className = "deck-subtitle";
-
-  const memoBox = element("div", "", card, "memo-box");
-  memoBox.hidden = true;
-  const memo = element("textarea", "", memoBox);
-  memo.value = noteFor(row.id, "article");
-  memo.maxLength = 500;
-  memo.setAttribute("aria-label", "メモ");
-  memo.oninput = () => drafts.set(JSON.stringify([row.id, "article"]), memo.value);
-  const memoSave = element("button", "メモを保存", memoBox);
-  memoSave.onclick = () => {
-    drafts.delete(JSON.stringify([row.id, "article"]));
-    eventFor(row.id, "article", "note", Boolean(memo.value.trim()), memo.value.trim());
-  };
-  memoToggle.onclick = () => {
-    memoBox.hidden = !memoBox.hidden;
-    if (!memoBox.hidden) memo.focus();
-  };
+  element("p", "右上のしおりで保存、左右スワイプで次のカードへ進みます。", card, "card-bottom-note");
 
   const controls = element("div", "", shell, "swipe-controls");
   const prev = element("button", "← 前へ", controls, "nav-button");
@@ -323,10 +300,6 @@ function render() {
     byId("save").disabled = !events.length;
     return;
   }
-
-  const info = element("section", "", content, "info-panel");
-  element("h2", tabs[selected], info, "deck-title");
-  element("p", selected === "feed" ? "中央のカードを読み、気になったら保存して次のカードへ進んでください。" : "下の小さいカードが次に表示される候補です。", info, "deck-subtitle");
 
   const index = normalizeDeckIndex(rows);
   content.append(renderArticleCard(rows[index], index, rows.length));

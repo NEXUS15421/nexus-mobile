@@ -21,8 +21,10 @@ function msg(text) {
 }
 
 function update() {
-  el("drive-login").textContent = connected() ? "Drive 接続中" : "Google Drive に接続";
-  el("drive-login").disabled = !validConfig(config) || running || connected();
+  const login = el("drive-login");
+  login.textContent = connected() ? "Drive 接続済み" : "Google Drive に接続";
+  login.disabled = !validConfig(config) || running || connected();
+  login.classList.toggle("hidden", connected());
   el("drive-config-save").disabled = running;
   el("drive-refresh").disabled = !connected() || !config.data || running;
   for (const k of ["data", "events"]) el("drive-pick-" + k).disabled = !connected() || running;
@@ -236,6 +238,7 @@ async function sync() {
       await store("drive-outbox", batch);
     }
     if (batch && !batch.sent) await upload(batch);
+    el("drive-settings").open = false;
     msg(batch ? `閲覧同期完了・評価${batch.ids.length}件はPC取り込み確認待ち（端末に保持）` : `同期完了 ${new Date().toLocaleTimeString("ja-JP")}`);
   } catch (e) {
     msg(errorText(e));

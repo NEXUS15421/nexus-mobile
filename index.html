@@ -23,13 +23,18 @@
 
     <div class="top-actions">
       <button id="drive-refresh" type="button" disabled>同期</button>
-      <button type="button" class="ghost-button" data-toggle-settings>Drive 設定</button>
+      <button type="button" class="ghost-button" data-toggle-settings>設定</button>
     </div>
 
     <p id="drive-status" class="status-text" role="status">Drive 未接続</p>
-    <p class="pull-hint">上端から下に引っ張ると同期、カードは左右スワイプで次へ</p>
 
-    <details id="drive-settings" class="settings-panel">
+    
+  </header>
+
+  <div id="pull-status" role="status" aria-live="polite" hidden></div>
+  <main id="content"></main>
+  <section id="settings-drawer">
+<details id="drive-settings" class="settings-panel">
       <summary>Drive 同期設定</summary>
       <div class="settings-grid">
         <label>OAuth クライアント ID<input id="drive-client" type="text" autocomplete="off" spellcheck="false"></label>
@@ -54,10 +59,7 @@
       </div>
       <p id="status" class="status-text" role="status"></p>
     </details>
-  </header>
-
-  <div id="pull-status" role="status" aria-live="polite" hidden></div>
-  <main id="content"></main>
+  </section>
   <nav id="tabs" aria-label="表示内容"></nav>
 
   <script src="./reader.js" defer></script>
