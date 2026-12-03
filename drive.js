@@ -1,5 +1,5 @@
 "use strict";
-// Browser-only OAuth: tokens are deliberately ephemeral, and never sent to NEXUS/GitHub.
+// Browser-only OAuth: retain a short-lived token only within this tab session. Never send it to NEXUS/GitHub.
 (() => {
 const el = id => document.getElementById(id);
 const scope = "https://www.googleapis.com/auth/drive.file";
@@ -8,6 +8,11 @@ let config = {}, token = "", expires = 0, running = false, pickerPromise = null,
 const validConfig = c => /^[0-9]+-[\w-]+\.apps\.googleusercontent\.com$/.test(c.client || "") && /^[\w-]{20,}$/.test(c.key || "") && /^\d+$/.test(c.project || "");
 const connected = () => Boolean(token && Date.now() < expires - 30000);
 const idPath = id => encodeURIComponent(id);
+const sessionKey='nexus-drive-session-v1';
+function clearSession(){try{sessionStorage.removeItem(sessionKey);}catch(_){}}
+function rememberSession(){try{sessionStorage.setItem(sessionKey,JSON.stringify({client:config.client,project:config.project,token,expires}));}catch(_){}}
+function restoreSession(){try{const row=JSON.parse(sessionStorage.getItem(sessionKey)||'null');if(row&&row.client===config.client&&row.project===config.project&&typeof row.token==='string'&&row.token&&Number.isFinite(row.expires)&&Date.now()<row.expires-30000){token=row.token;expires=row.expires;return true;}}catch(_){}clearSession();return false;}
+
 
 function setPill(state, text) {
   const pill = el("drive-pill");
@@ -22,14 +27,15 @@ function msg(text) {
 
 function update() {
   const login = el("drive-login");
-  login.textContent = connected() ? "Drive 接続済み" : "Google Drive に接続";
+  login.textContent = connected() ? "Drive 接続済み" : validConfig(config)?"Drive に再接続":"Drive に接続";
   login.disabled = !validConfig(config) || running || connected();
   login.classList.toggle("hidden", connected());
   el("drive-config-save").disabled = running;
-  el("drive-refresh").disabled = !connected() || !config.data || running;
+  el("drive-refresh").disabled = !validConfig(config) || running;
   for (const k of ["data", "events"]) el("drive-pick-" + k).disabled = !connected() || running;
 
-  if (running) setPill("is-syncing", "同期中");
+  if (!navigator.onLine) setPill("is-offline", "オフライン");
+  else if (running) setPill("is-syncing", "同期中");
   else if (connected()) setPill("is-online", config.data ? "接続中" : "接続済み");
   else if (validConfig(config)) setPill("is-offline", "未接続");
   else setPill("is-offline", "要設定");
@@ -53,7 +59,7 @@ function warm() {
   return gis;
 }
 async function persist() { await store("drive-config", config); update(); }
-function revokeLocal() { token = ""; expires = 0; downloaded = null; update(); }
+function revokeLocal() { token = ""; expires = 0; downloaded = null; clearSession(); update(); }
 function errorText(e) { return e instanceof Error ? e.message : "同期に失敗しました"; }
 
 async function request(url, opts = {}) {
@@ -145,10 +151,12 @@ el("drive-login").onclick = () => {
         }
         token = r.access_token;
         expires = Date.now() + Number(r.expires_in || 0) * 1000;
+        rememberSession();
         update();
         if (config.data) await sync();
         else {
           el("drive-settings").open = true;
+          if(!el("settings-drawer").open)el("settings-drawer").showModal();
           msg("接続しました。同期データを選択してください。");
         }
       },
@@ -230,7 +238,9 @@ async function sync() {
       if (folder.trashed || folder.name !== "events" || folder.mimeType !== "application/vnd.google-apps.folder" || !folder.parents?.some(x => m.parents?.includes(x))) {
         throw Error("同期データとeventsフォルダの場所が一致しません。");
       }
-      const items = events.slice(0, 500);
+      const items=[];let bytes=32;const encoder=new TextEncoder();
+      for(const event of events.slice(0,500)){const size=encoder.encode(JSON.stringify(event)).length+1;if(bytes+size>2100000)break;items.push(event);bytes+=size;}
+      if(!items.length)throw Error('未送信の操作が大きすぎます。PC側で確認してください。');
       const text = JSON.stringify({version: 1, events: items});
       const generated = await (await request(`${endpoint}/generateIds?count=1&space=drive&type=files`)).json();
       if (!generated.ids?.[0]) throw Error("DriveのファイルIDを取得できませんでした。");
@@ -239,7 +249,7 @@ async function sync() {
     }
     if (batch && !batch.sent) await upload(batch);
     el("drive-settings").open = false;
-    msg(batch ? `閲覧同期完了・評価${batch.ids.length}件はPC取り込み確認待ち（端末に保持）` : `同期完了 ${new Date().toLocaleTimeString("ja-JP")}`);
+    msg(batch ? `閲覧同期完了・操作${batch.ids.length}件はPC取り込み確認待ち（端末に保持）` : `同期完了 ${new Date().toLocaleTimeString("ja-JP")}`);
   } catch (e) {
     msg(errorText(e));
   } finally {
@@ -250,7 +260,7 @@ async function sync() {
 
 autoBind();
 function autoBind() {
-  el("drive-refresh").onclick = sync;
+  el("drive-refresh").onclick = ()=>{if(!connected()){el("drive-login").click();return;}if(!config.data){if(!el("settings-drawer").open)el("settings-drawer").showModal();el("drive-settings").open=true;return;}sync();};
   let pull = null;
   const pullStatus = el("pull-status");
   function clearPull() { pull = null; pullStatus.hidden = true; }
@@ -296,9 +306,11 @@ readerReady.then(async () => {
   el("drive-project").value = config.project || "";
   if (validConfig(config)) {
     warm();
-    msg(events.length ? `未接続・端末に評価${events.length}件を保持。接続して同期してください。` : "Drive未接続・キャッシュを閲覧できます。");
+    if(restoreSession()){update();msg('接続を復元しました。');if(config.data)await sync();}
+    else msg(events.length ? `端末に操作${events.length}件を保持。再接続すると同期します。` : "オフラインでも閲覧・編集できます。同期時に再接続してください。");
   } else {
     el("drive-settings").open = true;
+    if(!el("settings-drawer").open)el("settings-drawer").showModal();
     msg("Drive 同期設定を入力してください。");
   }
   update();
@@ -307,7 +319,7 @@ setInterval(() => {
   if (token && !connected()) {
     revokeLocal();
     msg("認証期限切れ。再接続してください。キャッシュは閲覧できます。");
-  } else if (!document.hidden && navigator.onLine && document.activeElement?.tagName !== "TEXTAREA") {
+  } else if (!document.hidden && navigator.onLine && !document.querySelector(".org-dialog[open]") && document.activeElement?.tagName !== "TEXTAREA") {
     sync();
   }
 }, 120000);
@@ -316,9 +328,10 @@ document.addEventListener("visibilitychange", () => {
   if (token && !connected()) {
     revokeLocal();
     msg("認証期限切れ。再接続してください。キャッシュは閲覧できます。");
-  } else if (connected() && document.activeElement?.tagName !== "TEXTAREA") {
+  } else if (connected() && !document.querySelector(".org-dialog[open]") && document.activeElement?.tagName !== "TEXTAREA") {
     sync();
   }
 });
 window.addEventListener("online", () => sync());
+window.addEventListener("offline",()=>{update();msg("オフライン・端末内データを利用できます。");});
 })();

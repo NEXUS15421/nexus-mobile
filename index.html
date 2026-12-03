@@ -23,7 +23,7 @@
 
     <div class="top-actions">
       <button id="drive-refresh" type="button" disabled>同期</button>
-      <button type="button" class="ghost-button" data-toggle-settings>設定</button>
+      <button type="button" class="ghost-button" id="settings-open">その他・設定</button>
     </div>
 
     <p id="drive-status" class="status-text" role="status">Drive 未接続</p>
@@ -33,7 +33,9 @@
 
   <div id="pull-status" role="status" aria-live="polite" hidden></div>
   <main id="content"></main>
-  <section id="settings-drawer">
+  <dialog id="settings-drawer" aria-label="その他・設定">
+<div class="org-toolbar"><h2>その他・設定</h2><button id="settings-close" type="button">閉じる</button></div>
+<div class="settings-actions"><button id="mobile-news" type="button">ニュース</button><button id="mobile-me" type="button">マイページ</button></div>
 <details id="drive-settings" class="settings-panel">
       <summary>Drive 同期設定</summary>
       <div class="settings-grid">
@@ -47,7 +49,7 @@
         <button id="drive-pick-events" type="button" disabled>events フォルダを選択</button>
         <button id="drive-disconnect" type="button">接続解除</button>
       </div>
-      <p class="settings-note">設定はこのブラウザ内に保存します。Google の認証トークンは保存しません。</p>
+      <p class="settings-note">設定はこのブラウザ内に保存します。短時間有効な認証トークンは同じタブのセッション内だけ保持します。メモ・TODOは非公開Driveの同期データと端末内に保存します。</p>
     </details>
 
     <details class="settings-panel secondary-panel">
@@ -59,18 +61,12 @@
       </div>
       <p id="status" class="status-text" role="status"></p>
     </details>
-  </section>
+  </dialog>
   <nav id="tabs" aria-label="表示内容"></nav>
 
+  <script src="./organizer.js" defer></script>
   <script src="./reader.js" defer></script>
   <script src="./drive.js" defer></script>
-  <script>
-    document.addEventListener('click', event => {
-      if (event.target.matches('[data-toggle-settings]')) {
-        const details = document.getElementById('drive-settings');
-        details.open = !details.open;
-      }
-    });
-  </script>
+
 </body>
 </html>

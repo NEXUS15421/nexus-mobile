@@ -1,6 +1,6 @@
 "use strict";
 const byId = id => document.getElementById(id);
-const tabs = {feed:"タイムライン", tips:"TIPS", news:"ニュース", library:"保存", me:"マイページ"};
+const tabs = {feed:"タイムライン", tips:"TIPS", library:"保存", memos:"メモ", todos:"TODO", news:"ニュース", me:"マイページ"};
 let selected = "feed";
 let snapshot = {news: [], personas: []};
 let events = [];
@@ -265,21 +265,44 @@ function renderMePage(content) {
   }
 
   const panel = element("section", "", content, "info-panel");
-  element("h2", "端末メンテナンス", panel, "deck-title");
-  element("p", "Drive で取り込み済みなら、端末内の評価キャッシュを整理できます。", panel, "deck-subtitle");
-  const clearButton = element("button", "取り込み確認済みの評価をクリア", panel);
-  clearButton.onclick = async () => {
-    if (await store("drive-outbox")) {
-      byId("status").textContent = "Driveへの同期確認待ちです。削除できません。";
-      return;
-    }
-    if (!confirm("PCで取り込み済みの評価を端末から削除しますか。未送信の操作も消えます。")) return;
-    await store("events", []);
-    events = [];
-    render();
-  };
+  element("h2", "同期状況", panel, "deck-title");
+  element("p", `未確認の操作 ${events.length} 件。PCの受領確認まで自動で保持します。`, panel, "deck-subtitle");
+
 }
 
+// Organizer: independent memos/TODO, not comments on articles. Offline operations
+// are journaled before displaying success; one batch at a time is sent to Drive.
+function organizerRows(entity) {
+  const key=entity==='memo'?'memos':'tasks';
+  const map=new Map((snapshot.organizer?.[key]||[]).map(row=>[row.id,{...row}]));
+  for(const e of events){if(e.kind!=='organizer'||e.entity!==entity)continue;const d=e.data, old=map.get(d.id);
+    if(d.action==='delete'){map.delete(d.id);continue;}
+    if(d.action==='complete'){if(old){const completed=new Set(old.completed||[]);if(d.active)completed.add(d.occurrence);else completed.delete(d.occurrence);map.set(d.id,{...old,completed:[...completed]});}continue;}
+    const row={...old,...d,revision:'op:'+e.id,modified:e.modified||''};
+    if(entity==='todo')row.completed=old&&old.repeat===row.repeat?old.completed:[];
+    delete row.action;map.set(row.id,row);
+  }return [...map.values()];
+}
+function saveMobileOrganizer(entity,fields){
+  // The dialog retains its starting revision. A concurrent remote edit becomes a conflict copy on PC.
+  const data={...fields};if(data.action==='create')data.id=entity+'-'+crypto.randomUUID().replaceAll('-','');
+  const operation={id:crypto.randomUUID(),kind:'organizer',entity,data,modified:new Date().toISOString()};
+  if(new TextEncoder().encode(JSON.stringify(operation)).length>2090000)return Promise.reject(Error("入力データが大きすぎます。"));
+  const pending=writes.catch(()=>{}).then(async()=>{if(events.length>=500)throw Error('同期待ちが500件あります。PCと同期してから保存してください。');const next=[...events,operation];await store('events',next);events=next;render();onFeedbackSaved();return true;});
+  writes=pending.catch(()=>{});return pending;
+}
+function drawMobileOrganizer(content){
+  if(!window.NXOrganizer){element('p','画面を再読み込みしてください。',content);return;}
+  const entity=selected==='memos'?'memo':'todo', box=element('section','',content,'info-panel org-page');
+  if(entity==='memo')NXOrganizer.memoList(box,organizerRows(entity),fields=>saveMobileOrganizer(entity,fields));
+  else NXOrganizer.taskList(box,organizerRows(entity),fields=>saveMobileOrganizer(entity,fields));
+  const count=events.filter(e=>e.kind==='organizer').length;
+  element('p',count?`端末に保存済み · PCの確認待ち ${count}件`:'端末内のデータを表示中',box,'org-muted');
+  if(snapshot.organizer?.notices?.length)element('p',snapshot.organizer.notices.at(-1),box,'org-muted');
+  if(!snapshot.organizer)element('p','PC版を更新して同期すると、既存のメモ・TODOも表示されます。',box,'org-muted');
+}
+// Keep navigation compact: supplementary pages and Drive settings in a dialog.
+function openMobileTab(key){selected=key;render();window.scrollTo(0,0);}
 function render() {
   const content = byId("content");
   content.replaceChildren();
@@ -287,6 +310,8 @@ function render() {
     button.setAttribute("aria-pressed", String(button.dataset.tab === selected));
   }
 
+  byId("save").disabled = !events.length;
+  if (selected === "memos" || selected === "todos") { drawMobileOrganizer(content); return; }
   if (selected === "me") {
     renderMePage(content);
     return;
@@ -306,12 +331,11 @@ function render() {
   byId("save").disabled = !events.length;
 }
 
-for (const [key, label] of Object.entries(tabs)) {
+for (const [key, label] of Object.entries(tabs).filter(([k])=>!["news","me"].includes(k))) {
   const button = element("button", label, byId("tabs"));
   button.dataset.tab = key;
   button.onclick = () => {
-    selected = key;
-    render();
+    openMobileTab(key);
   };
 }
 
@@ -325,10 +349,12 @@ async function readSnapshot(file) {
       (data.follows !== undefined && !Array.isArray(data.follows))) {
     throw new Error("同期データの形式を確認してください。");
   }
+  if(data.organizer!==undefined){const o=data.organizer;if(!o||o.version!==1||!Array.isArray(o.memos)||!Array.isArray(o.tasks)||!Array.isArray(o.notices)||o.memos.some(r=>!r||typeof r.id!=="string"||typeof r.title!=="string"||typeof r.body!=="string"||typeof r.revision!=="string")||o.tasks.some(r=>!r||typeof r.id!=="string"||typeof r.title!=="string"||typeof r.revision!=="string"||!Array.isArray(r.weekdays)||!Array.isArray(r.completed)))throw Error("メモ・TODOの同期データが不正です。");}
   if (JSON.stringify(data) !== JSON.stringify(snapshot)) {
     await store("snapshot", data);
+    const currentId=currentRows().at(deckIndex[selected]||0)?.id;
     snapshot = data;
-    for (const key of Object.keys(deckIndex)) deckIndex[key] = 0;
+    if(Object.hasOwn(deckIndex,selected)&&currentId){const i=currentRows().findIndex(x=>x.id===currentId);if(i>=0)deckIndex[selected]=i;}
     render();
   }
   byId("status").textContent = "同期データを読み込みました。";
@@ -366,6 +392,7 @@ async function refreshFolder() {
 byId("save").onclick = async () => {
   const name = "NEXUS_Mobile_Feedback-" + crypto.randomUUID() + ".json";
   const blob = new Blob([JSON.stringify({version: 1, events})], {type: "application/json"});
+  if(blob.size>2200000){byId("status").textContent="未送信データが大きいため、Driveの自動同期で分割送信してください。";return;}
   if (syncFolder) {
     try {
       if (await syncFolder.requestPermission({mode: "readwrite"}) === "granted") {
@@ -400,6 +427,11 @@ byId("save").onclick = async () => {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 };
 
+const settingsDrawer=byId('settings-drawer');
+byId('settings-open').onclick=()=>{if(!settingsDrawer.open)settingsDrawer.showModal();};
+byId('settings-close').onclick=()=>settingsDrawer.close();
+byId('mobile-news').onclick=()=>{settingsDrawer.close();openMobileTab('news');};
+byId('mobile-me').onclick=()=>{settingsDrawer.close();openMobileTab('me');};
 const readerReady = Promise.all([store("snapshot"), store("events"), store("sync-folder")]).then(async ([data, feedback, folder]) => {
   if (data) snapshot = data;
   if (feedback) events = feedback;
