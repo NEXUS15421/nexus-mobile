@@ -90,7 +90,7 @@ function labelForRow(row) {
 
 function rowText(row) {
   if (selected === "tips" && row.tip) return row.tip;
-  return row.text || row.tip || "";
+  return String(row.text || row.tip || "").replace(/^>\s*\*\*(?:登録キーワード|情報源):\*\*[^\n]*\n?/gm, "").trim();
 }
 
 function renderArticleCard(row, index, total) {
@@ -109,6 +109,17 @@ function renderArticleCard(row, index, total) {
   const meta = element("div", "", card, "card-meta");
   element("span", row.date || "日付未設定", meta);
   if (row.source) element("span", row.source, meta);
+  if(selected!=="tips"){
+    const raw=String(row.text||""), sourceMatch=raw.match(/^>\s*\*\*情報源:\*\*\s*([^\n|]+)/m), tagMatch=raw.match(/^>\s*\*\*登録キーワード:\*\*\s*([^\n]+)/m);
+    const keywords=Array.isArray(row.keywords)?row.keywords.filter(k=>typeof k==="string"&&k.trim()):Array.from((tagMatch?.[1]||"").matchAll(/\[\[([^\]\n]+)\]\]/g),x=>x[1]);
+    let publisher=typeof row.source_label==="string"?row.source_label:sourceMatch?.[1]?.trim()||"";
+    let origin=null;try{const url=new URL(row.origin);if(["http:","https:"].includes(url.protocol)){origin=url.href;publisher=publisher||url.hostname;}}catch{}
+    if(publisher||keywords.length||origin){
+      const metadata=element("div","",card,"article-metadata");
+      if(publisher||origin){const source=element("div","",metadata,"article-source");element("span","情報源",source,"metadata-label");if(origin){const a=element("a",publisher||"元記事を開く",source);a.href=origin;a.target="_blank";a.rel="noopener noreferrer";}else element("span",publisher,source);}
+      if(keywords.length){const tags=element("div","",metadata,"article-keywords");element("span","登録キーワード",tags,"metadata-label");for(const k of keywords)element("span",k,tags,"article-keyword");}
+    }
+  }
   const text = element("p", rowText(row), card, "card-text");
   if (!text.textContent) text.textContent = "本文の要約がありません。";
 
