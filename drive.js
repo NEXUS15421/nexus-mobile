@@ -3,19 +3,20 @@
 (() => {
 const el=id=>document.getElementById(id), msg=text=>{el("drive-status").textContent=text};
 const scope="https://www.googleapis.com/auth/drive.file", endpoint="https://www.googleapis.com/drive/v3/files";
-let config={}, token="", expires=0, running=false, pickerPromise=null, queuedTimer=null;
+let config={}, token="", expires=0, running=false, pickerPromise=null, queuedTimer=null, downloaded=null;
 const validConfig=c=>/^[0-9]+-[\w-]+\.apps\.googleusercontent\.com$/.test(c.client||"") && /^[\w-]{20,}$/.test(c.key||"") && /^\d+$/.test(c.project||"");
 const connected=()=>Boolean(token && Date.now()<expires-30000);
 const idPath=id=>encodeURIComponent(id);
 function update(){
- el("drive-login").disabled=!validConfig(config)||running; el("drive-config-save").disabled=running; el("drive-refresh").disabled=!connected()||!config.data||running;
+ el("drive-login").textContent=connected()?"Drive 接続中":"Google Drive に接続";
+ el("drive-login").disabled=!validConfig(config)||running||connected(); el("drive-config-save").disabled=running; el("drive-refresh").disabled=!connected()||!config.data||running;
  for(const k of ["data","events"])el("drive-pick-"+k).disabled=!connected()||running;
 }
 function loadScript(src){return new Promise((resolve,reject)=>{const s=document.createElement("script");s.src=src;s.onload=resolve;s.onerror=()=>reject(Error("Googleライブラリを読み込めません"));document.head.append(s);});}
 let gis;
 function warm(){if(!gis)gis=loadScript("https://accounts.google.com/gsi/client").catch(()=>{gis=null;msg("Google認証の読み込みに失敗しました。オンラインで再試行してください。");});return gis;}
 async function persist(){await store("drive-config",config);update()}
-function revokeLocal(){token="";expires=0;update()}
+function revokeLocal(){token="";expires=0;downloaded=null;update()}
 function errorText(e){return e instanceof Error?e.message:"同期に失敗しました"}
 async function request(url,opts={}){
  if(!connected())throw Error("Google Driveへの再接続が必要です。");
@@ -25,7 +26,7 @@ async function request(url,opts={}){
  if(!response.ok)throw Error(`Drive HTTP ${response.status}`);
  return response;
 }
-async function meta(id){return (await request(`${endpoint}/${idPath(id)}?fields=id,name,mimeType,parents,trashed,size`)).json()}
+async function meta(id){return (await request(`${endpoint}/${idPath(id)}?fields=id,name,mimeType,parents,trashed,size,version`)).json()}
 async function loadPicker(){
  if(!pickerPromise)pickerPromise=(async()=>{if(!globalThis.gapi)await loadScript("https://apis.google.com/js/api.js");await new Promise((res,rej)=>gapi.load("picker",{callback:res,onerror:rej,timeout:15000,ontimeout:rej}));})().catch(()=>{pickerPromise=null;throw Error("Google Pickerの読み込みに失敗しました。")});
  return pickerPromise;
@@ -81,12 +82,18 @@ async function upload(batch){
  batch.sent=true;await store("drive-outbox",batch);
 }
 async function sync(){
- if(running||!connected()||!config.data)return;
+ if(running)return;
+ if(!connected()||!config.data)return;
+ if(!navigator.onLine){msg("オフライン・保存済みデータを表示しています。");return;}
  running=true;update();
  try{
   const m=await meta(config.data);if(m.trashed||m.name!=="NEXUS_Mobile_Data.json"||Number(m.size)>20000000)throw Error("同期データを再選択してください。");
-  const response=await request(`${endpoint}/${idPath(config.data)}?alt=media`);
-  await readSnapshot(await response.blob());
+  // Avoid repeatedly downloading an unchanged large snapshot. A manual import
+  // replaces the snapshot object, so the next Drive sync still refreshes it.
+  if(!m.version||downloaded?.id!==config.data||downloaded.version!==m.version||downloaded.snapshot!==snapshot){
+   const response=await request(`${endpoint}/${idPath(config.data)}?alt=media`);
+   await readSnapshot(await response.blob());downloaded={id:config.data,version:m.version,snapshot};
+  }
   let batch=await store("drive-outbox");
   if(batch && await acknowledge(batch,snapshot.receipts?.[batch.name]))batch=null;
   await writes;
@@ -103,8 +110,34 @@ async function sync(){
  }catch(e){msg(errorText(e));}finally{running=false;update()}
 }
 el("drive-refresh").onclick=sync;
+// Use a top-of-page gesture, not an automatic popup on load. The browser must
+// receive a real user gesture to open OAuth. Cached data survives a cancelled login.
+let pull=null;
+const pullStatus=el("pull-status");
+function clearPull(){pull=null;pullStatus.hidden=true;}
+function startPull(e){
+ if(e.touches.length!==1||window.scrollY>2||e.target.closest("button,input,textarea,select,summary,a"))return;
+ pull={x:e.touches[0].clientX,y:e.touches[0].clientY,d:0};
+}
+function movePull(e){
+ if(!pull||e.touches.length!==1)return;
+ const t=e.touches[0],dy=t.clientY-pull.y;
+ if(Math.abs(t.clientX-pull.x)>Math.max(35,dy)||window.scrollY>2||dy<0){clearPull();return;}
+ pull.d=dy;if(dy>16){pullStatus.hidden=false;pullStatus.textContent=dy>=80?"離して同期":"↓ 引っ張って更新";if(e.cancelable)e.preventDefault();}
+}
+function endPull(){
+ const refresh=pull&&pull.d>=80;clearPull();if(!refresh||running)return;
+ if(!navigator.onLine){msg("オフライン・保存済みデータを表示しています。");return;}
+ if(!connected()){if(validConfig(config))el("drive-login").click();else msg("Drive 同期設定を完了してください。");return;}
+ if(!config.data){msg("同期データを選択してください。");return;}
+ sync();
+}
+document.addEventListener("touchstart",startPull,{passive:true});
+document.addEventListener("touchmove",movePull,{passive:false});
+document.addEventListener("touchend",endPull,{passive:true});
+document.addEventListener("touchcancel",clearPull,{passive:true});
 onFeedbackSaved=()=>{clearTimeout(queuedTimer);queuedTimer=setTimeout(sync,1500)};
 readerReady.then(async()=>{config=await store("drive-config")||{};el("drive-client").value=config.client||"";el("drive-key").value=config.key||"";el("drive-project").value=config.project||"";if(validConfig(config)){warm();msg(events.length?`未接続・端末に評価${events.length}件を保持。接続して同期してください。`:"Drive未接続・キャッシュを閲覧できます。");}else el("drive-settings").open=true;update();}).catch(()=>msg("端末の保存領域を開けませんでした。"));
 setInterval(()=>{if(token&&!connected()){revokeLocal();msg("認証期限切れ。再接続してください。キャッシュは閲覧できます。");}else if(!document.hidden&&navigator.onLine&&document.activeElement?.tagName!=="TEXTAREA")sync()},120000);
-document.addEventListener("visibilitychange",()=>{if(!document.hidden&&connected()&&document.activeElement?.tagName!=="TEXTAREA")sync()});window.addEventListener("online",()=>sync());
+document.addEventListener("visibilitychange",()=>{if(document.hidden)return;if(token&&!connected()){revokeLocal();msg("認証期限切れ。再接続してください。キャッシュは閲覧できます。");}else if(connected()&&document.activeElement?.tagName!=="TEXTAREA")sync()});window.addEventListener("online",()=>sync());
 })();

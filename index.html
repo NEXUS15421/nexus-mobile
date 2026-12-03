@@ -16,13 +16,14 @@
 <button id="drive-pick-data" type="button" disabled>同期データを選択</button>
 <button id="drive-pick-events" type="button" disabled>events フォルダを選択</button>
 <button id="drive-disconnect" type="button">接続解除</button>
-<p>設定はこのブラウザ内に保存します。Googleの認証トークンは保存しません。</p>
-</details><p id="drive-status" role="status">Drive 未接続</p>
+<p>設定はこのブラウザ内に保存します。Googleの認証トークンは保存しません。認証期限切れやアプリの再起動後は再接続してください。</p>
+</details><p id="drive-status" role="status">Drive 未接続</p><p class="pull-hint">画面上端から下に引っ張って更新</p>
 <details><summary>手動同期（予備）</summary>
 <label>同期データを開く<input id="import" type="file" accept=".json,application/json"></label>
 <button id="connect" type="button" hidden>同期フォルダを接続・更新</button>
 <button id="save" type="button">評価ファイルを書き出す</button>
 <p id="status" role="status"></p></details></header>
+<div id="pull-status" role="status" aria-live="polite" hidden></div>
 <main id="content"></main>
 <nav id="tabs" aria-label="表示内容"></nav>
 <script src="./reader.js" defer></script>
