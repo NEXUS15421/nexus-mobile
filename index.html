@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; worker-src 'self'; manifest-src 'self'; img-src 'self'">
+<link rel="stylesheet" href="./reader.css">
+<link rel="manifest" href="./manifest.webmanifest">
+<title>NEXUS Mobile</title>
+<header><h1>NEXUS Mobile</h1>
+<label>同期データを開く<input id="import" type="file" accept=".json,application/json"></label>
+<button id="connect" type="button" hidden>同期フォルダを接続・更新</button>
+<button id="save" type="button">評価ファイルを書き出す</button>
+<p id="status" role="status"></p></header>
+<main id="content"></main>
+<nav id="tabs" aria-label="表示内容"></nav>
+<script src="./reader.js" defer></script>
+</html>

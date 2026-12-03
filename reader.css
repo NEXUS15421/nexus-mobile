@@ -1,0 +1,4 @@
+:root{color-scheme:light dark;font:1rem/1.55 system-ui}body{max-width:43rem;margin:auto;padding:1rem 1rem 5rem}
+header{border-bottom:1px solid #8886}main article,main section{border-bottom:1px solid #8886;padding:1rem 0}
+p{white-space:pre-line;overflow-wrap:anywhere}nav{position:fixed;bottom:0;left:0;width:100%;display:flex;justify-content:center;background:Canvas;border-top:1px solid #8886}
+button,input,textarea{font:inherit;margin:.2rem;max-width:100%}button[aria-pressed=true]{outline:2px solid currentColor}
