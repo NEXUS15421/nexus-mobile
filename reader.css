@@ -221,3 +221,5 @@ body{background:linear-gradient(155deg,var(--bg),var(--bg-deep))}.bg-orb{display
 #wifi-only-sync{appearance:auto;-webkit-appearance:checkbox;width:23px;height:23px;padding:0;margin:0;flex:none;cursor:pointer;touch-action:manipulation}
 
 .article-metadata{display:grid;gap:7px;margin:8px 0 12px;font-size:12px;line-height:1.5;overflow-wrap:anywhere}.article-source,.article-keywords{display:flex;align-items:baseline;flex-wrap:wrap;gap:5px 8px}.metadata-label{opacity:.68;font-size:11px}.article-keyword{border:1px solid currentColor;border-radius:999px;padding:2px 8px;opacity:.88}.article-source a{color:inherit;text-decoration:underline;text-underline-offset:3px}
+
+.swipe-card.peek[role=button]{cursor:pointer;touch-action:manipulation}.swipe-card.peek[role=button]:focus-visible{outline:2px solid var(--accent);outline-offset:3px}

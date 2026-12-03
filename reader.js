@@ -74,10 +74,17 @@ function normalizeDeckIndex(rows) {
   return deckIndex[selected];
 }
 
-function shiftDeck(delta) {
+// Navigate by the ID of the card that was actually previewed, not a later index.
+let deckMove = null, deckGesture = null, deckRenderPending = false;
+function shiftDeck(delta, navigation = null) {
+  if(navigation && navigation.tab !== selected) return;
   const rows = currentRows();
-  if (rows.length < 2) return;
-  deckIndex[selected] = (normalizeDeckIndex(rows) + delta + rows.length) % rows.length;
+  if (rows.length < 2) {render();return;}
+  const current=normalizeDeckIndex(rows);
+  const target=navigation?.target;
+  const found=target==null?-1:rows.findIndex(row=>row.id===target);
+  if(navigation && found<0){render();return;} // removed by sync: show a fresh preview instead
+  deckIndex[selected] = found>=0?found:(current+delta+rows.length)%rows.length;
   render();
 }
 
@@ -140,27 +147,32 @@ function renderArticleCard(row, index, total) {
     }
   }
 
-  element("p", "左右スワイプでカードを切り替えます。", card, "card-bottom-note");
+  element("p", "左にスワイプでNEXTへ、右にスワイプで前へ。", card, "card-bottom-note");
 
   const controls = element("div", "", shell, "swipe-controls");
   const prev = element("button", "← 前へ", controls, "nav-button");
-  prev.onclick = () => shiftDeck(-1);
+  const rows = currentRows(), tab=selected;
+  const navigation=delta=>({tab,target:rows[(index+delta+rows.length)%rows.length]?.id});
+  prev.disabled=rows.length<2;
+  prev.onclick = () => {if(!deckMove)shiftDeck(-1,navigation(-1));};
   const next = element("button", "次へ →", controls, "nav-button");
-  next.onclick = () => shiftDeck(1);
-
-  const rows = currentRows();
+  next.disabled=rows.length<2;
+  next.onclick = () => {if(!deckMove)shiftDeck(1,navigation(1));};
   if (rows.length > 1) {
     const preview = rows[(index + 1) % rows.length];
     const peek = element("aside", "", stack, "swipe-card peek");
     element("div", "NEXT", peek, "peek-label");
     element("h3", preview.title, peek, "mini-card-title");
     element("p", rowText(preview), peek, "mini-card-text");
+    peek.setAttribute("role","button");peek.tabIndex=0;peek.setAttribute("aria-label","NEXT: "+preview.title);
+    peek.onclick=()=>{if(!deckMove)shiftDeck(1,navigation(1));};
+    peek.onkeydown=e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();peek.click();}};
   }
-  attachSwipe(card);
+  attachSwipe(card,navigation);
   return shell;
 }
 
-function attachSwipe(card) {
+function attachSwipe(card,navigation) {
   let startX = 0, startY = 0, axis = null;
   let currentX = 0;
   let dragging = false;
@@ -180,16 +192,19 @@ function attachSwipe(card) {
   const cleanupPointer = () => {
     window.removeEventListener("pointermove", move);
     window.removeEventListener("pointerup", end);
-    window.removeEventListener("pointercancel", end);
+    window.removeEventListener("pointercancel", cancel);
   };
   const end = () => {
     if (!dragging) return;
     dragging = false;
+    if(deckGesture===card)deckGesture=null;
     cleanupPointer();
+    if(!card.isConnected)return;
     card.classList.remove("dragging");
     const threshold = Math.min(110, Math.max(56, card.clientWidth * 0.18));
-    if (Math.abs(currentX) >= threshold) {
+    if (Math.abs(currentX) >= threshold && !deckMove) {
       const direction = currentX > 0 ? -1 : 1;
+      const move={...navigation(direction)};deckMove=move;
       card.style.transition = "transform .22s ease, opacity .22s ease";
       card.style.transform = `translateX(${currentX > 0 ? card.clientWidth * 1.1 : -card.clientWidth * 1.1}px) rotate(${currentX > 0 ? 16 : -16}deg)`;
       card.style.opacity = "0";
@@ -197,7 +212,7 @@ function attachSwipe(card) {
         card.style.transition = "";
         card.style.transform = "";
         card.style.opacity = "";
-        shiftDeck(direction);
+        if(deckMove===move){deckMove=null;shiftDeck(direction,move);}
       }, 210);
       return;
     }
@@ -205,20 +220,23 @@ function attachSwipe(card) {
     card.style.transform = "";
     card.style.opacity = "";
     setTimeout(() => { card.style.transition = ""; }, 200);
+    if(deckRenderPending)render();
   };
+  const cancel = () => {currentX=0;end();};
   const start = event => {
+    if (deckMove || !card.isConnected) return;
     if (event.type === "pointerdown" && event.pointerType === "touch") return;
     if (event.target.closest("button,textarea,input,summary,a,label")) return;
     const p = point(event);
     startX = p.clientX;
     startY = p.clientY; axis=null;
     currentX = 0;
-    dragging = true;
+    dragging = true;deckGesture=card;
     card.classList.add("dragging");
     if (event.type === "pointerdown") {
       window.addEventListener("pointermove", move);
       window.addEventListener("pointerup", end);
-      window.addEventListener("pointercancel", end);
+      window.addEventListener("pointercancel", cancel);
     }
   };
 
@@ -294,9 +312,11 @@ function drawMobileOrganizer(content){
   if(!snapshot.organizer)element('p','PC版を更新して同期すると、既存のメモ・TODOも表示されます。',box,'org-muted');
 }
 // Keep navigation compact: supplementary pages and Drive settings in a dialog.
-function openMobileTab(key){selected=key;render();window.scrollTo(0,0);}
+function openMobileTab(key){deckMove=null;deckGesture=null;selected=key;render();window.scrollTo(0,0);}
 byId("reminder-jump").onclick=()=>openMobileTab("todos");
 function render() {
+  if(deckMove||deckGesture?.isConnected){deckRenderPending=true;return;}
+  deckRenderPending=false;
   document.body.dataset.tab=selected;
   const reminder=byId("reminder-jump");
   if(reminder&&window.NXOrganizer){const n=NXOrganizer.reminderCount(organizerRows("todo"),organizerRows("memo"))+assistantItems().length;reminder.hidden=!n||selected==='todos';reminder.textContent=`期限・リマインダー ${n}件 →`;}
