@@ -11,6 +11,41 @@ const idPath = id => encodeURIComponent(id);
 const sessionKey = 'nexus-drive-session-v1';
 const deviceKey = 'nexus-mobile-drive-device-session-v1';
 const backupKey = 'nexus-mobile-drive-config-v1';
+const wifiKey = 'nexus-mobile-wifi-only-v1';
+let wifiOnly = false, policyReady = false, policySaving = false, syncAbort = null;
+const connection = () => navigator.connection || navigator.mozConnection || navigator.webkitConnection;
+function syncBlock(){
+  if(!policyReady)return '同期設定を読み込んでいます。';
+  if(policySaving)return '同期設定を保存しています。';
+  if(!navigator.onLine)return 'オフライン・保存済みデータを表示しています。';
+  if(!wifiOnly)return '';
+  const type=connection()?.type;
+  if(type==='wifi')return '';
+  if(!type || type==='unknown')return 'Wi-Fi接続を判別できないため同期を停止しています。';
+  return 'Wi-Fi接続待ち・操作は端末に保存されています。';
+}
+function requireSyncNetwork(){const reason=syncBlock();if(reason)throw Error(reason);}
+async function loadSyncPolicy(){
+  // The preference is independent of OAuth and survives reconnect/config edits.
+  let saved;
+  try{saved=await store(wifiKey);}catch(_){saved=readLocal(wifiKey);if(typeof saved!=='boolean')throw Error('同期設定を読み込めません。');}
+  wifiOnly=typeof saved==='boolean'?saved:readLocal(wifiKey)===true;
+  policyReady=true;
+}
+function updateSyncPolicy(){
+  el('wifi-only-sync').checked=wifiOnly;
+  el('wifi-only-sync').disabled=!policyReady || policySaving;
+  el('wifi-sync-state').textContent=!policyReady?'同期設定を読み込んでいます。':
+    wifiOnly?(syncBlock() || 'Wi-Fi接続中・同期可能'):'Wi-Fi制限なし（モバイル通信でも同期します）';
+}
+function networkChanged(){
+  if(!policyReady)return;
+  const reason=syncBlock();
+  if(reason){syncAbort?.abort();update();if(connected() || !navigator.onLine)msg(reason);return;}
+  update();
+  if(validConfig(config))warm();
+  if(!document.hidden)sync();
+}
 function readLocal(key){try{return JSON.parse(localStorage.getItem(key)||'null');}catch(_){return null;}}
 function writeLocal(key,value){try{localStorage.setItem(key,JSON.stringify(value));return true;}catch(_){return false;}}
 function removeLocal(key){try{localStorage.removeItem(key);}catch(_){}}
@@ -101,11 +136,13 @@ function update() {
   setupState("step-auth", connected(), connected() ? "接続済み" : "未接続");
   setupState("step-data", Boolean(config.data), config.data ? "選択済み" : "未選択");
   setupState("step-events", Boolean(config.events), config.events ? "選択済み" : "未選択");
+  updateSyncPolicy();
   showPending();
   for (const k of ["data", "events"]) el("drive-pick-" + k).disabled = !connected() || running;
 
   if (!navigator.onLine) setPill("is-offline", "オフライン");
   else if (running) setPill("is-syncing", "同期中");
+  else if (connected() && wifiOnly && syncBlock()) setPill("is-offline", "同期待機");
   else if (connected() && (!config.data || !config.events)) setPill("is-offline", "設定途中");
   else if (connected()) setPill("is-online", "接続中");
   else if (validConfig(config)) setPill("is-offline", "未接続");
@@ -123,6 +160,7 @@ function loadScript(src) {
 }
 let gis;
 function warm() {
+  if(syncBlock())return Promise.resolve();
   if (!gis) gis = loadScript("https://accounts.google.com/gsi/client").catch(() => {
     gis = null;
     msg("Google認証の読み込みに失敗しました。オンラインで再試行してください。");
@@ -137,9 +175,23 @@ async function persist() {
 function revokeLocal() { token = ""; expires = 0; downloaded = null; clearSession(); update(); }
 function errorText(e) { return e instanceof Error ? e.message : "同期に失敗しました"; }
 
+function requestSignal(){
+  const timeout=AbortSignal.timeout(30000);
+  const active=syncAbort?.signal;
+  if(!active)return timeout;
+  if(typeof AbortSignal.any==='function')return AbortSignal.any([active,timeout]);
+  const controller=new AbortController();
+  for(const signal of [active,timeout]){
+    if(signal.aborted)controller.abort(signal.reason);
+    else signal.addEventListener('abort',()=>controller.abort(signal.reason),{once:true});
+  }
+  return controller.signal;
+}
 async function request(url, opts = {}) {
+  requireSyncNetwork();
+  if (syncAbort?.signal.aborted) throw Error("同期を中断しました。次回再試行します。");
   if (!connected()) throw Error("Google Driveへの再接続が必要です。");
-  const response = await fetch(url, {...opts, headers: {...opts.headers, Authorization: `Bearer ${token}`}, cache: "no-store", signal: AbortSignal.timeout(30000)});
+  const response = await fetch(url, {...opts, headers: {...opts.headers, Authorization: `Bearer ${token}`}, cache: "no-store", signal: requestSignal()});
   if (response.status === 401) { revokeLocal(); throw Error("認証の有効期限が切れました。再接続してください。"); }
   if (response.status === 403 || response.status === 404) throw Error(`Drive HTTP ${response.status}: アクセス権またはファイルIDを確認し、必要に応じて再選択してください。`);
   if (!response.ok) throw Error(`Drive HTTP ${response.status}`);
@@ -160,7 +212,9 @@ async function loadPicker() {
 async function choose(kind) {
   let returnToSettings = false;
   try {
+    requireSyncNetwork();
     await loadPicker();
+    requireSyncNetwork();
     if (!connected()) throw Error("再接続してください。");
     const p = google.picker;
     const view = new p.DocsView(p.ViewId.DOCS).setIncludeFolders(true).setSelectFolderEnabled(kind === "events");
@@ -217,6 +271,24 @@ el("drive-config-save").onclick = async () => {
   msg(connected() ? "設定を保存しました。" : "設定を保存しました。ステップ2でGoogle Driveに接続してください。");
 };
 
+el('wifi-only-sync').onchange=async e=>{
+  if(!policyReady || policySaving)return;
+  const previous=wifiOnly;
+  wifiOnly=e.target.checked;
+  policySaving=true;
+  syncAbort?.abort();
+  update();
+  try{
+    await store(wifiKey,wifiOnly);
+    writeLocal(wifiKey,wifiOnly);
+  }catch(err){
+    wifiOnly=previous;policySaving=false;update();
+    msg('Wi-Fi同期設定を保存できませんでした。設定を変更して再試行してください。');return;
+  }
+  policySaving=false;update();
+  msg(wifiOnly?'Wi-Fi接続時のみ同期する設定を保存しました。':'Wi-Fi制限を解除し、設定を保存しました。');
+  networkChanged();
+};
 el('keep-drive-connection').onchange=async e=>{
   const previous=Boolean(config.keepConnection);
   config.keepConnection=e.target.checked;
@@ -227,6 +299,7 @@ el('keep-drive-connection').onchange=async e=>{
 };
 el('protect-storage').onclick=()=>protectStorage(true);
 el("drive-login").onclick = () => {
+  const reason=syncBlock();if(reason){msg(reason);return;}
   if (!globalThis.google?.accounts?.oauth2) {
     warm();
     msg("Google認証を準備しています。もう一度押してください。");
@@ -307,8 +380,9 @@ async function upload(batch) {
 async function sync() {
   if (running) return;
   if (!connected() || !config.data) return;
-  if (!navigator.onLine) { msg("オフライン・保存済みデータを表示しています。"); return; }
+  const reason=syncBlock();if(reason){msg(reason);update();return;}
   running = true;
+  syncAbort = new AbortController();
   update();
   try {
     const m = await meta(config.data);
@@ -343,10 +417,13 @@ async function sync() {
     if (batch && !batch.sent) await upload(batch);
     msg(batch ? `Driveへ送信済み：${batch.ids.length}件。PCの取り込み確認を待っています。` : `同期完了 ${new Date().toLocaleTimeString("ja-JP")}`);
   } catch (e) {
-    msg(errorText(e));
+    msg(syncBlock() || (syncAbort?.signal.aborted ? '同期を中断しました。次回再試行します。' : errorText(e)));
   } finally {
+    const interrupted=syncAbort?.signal.aborted;
+    syncAbort=null;
     running = false;
     update();
+    if(interrupted && !syncBlock() && !document.hidden)queueMicrotask(sync);
   }
 }
 
@@ -354,7 +431,7 @@ autoBind();
 function autoBind() {
   const syncNow = () => {
     if (!validConfig(config)) { settingsShow(); msg("ステップ1の設定を保存してください。"); return; }
-    if (!navigator.onLine) { msg("オフラインです。操作は端末に保存されています。"); return; }
+    const reason=syncBlock();if(reason){msg(reason);return;}
     if (!connected()) { el("drive-login").click(); return; }
     if (!config.data || !config.events) { settingsShow(); msg(config.data ? "ステップ4で送信用フォルダを選んでください。" : "ステップ3で受信用ファイルを選んでください。"); return; }
     sync();
@@ -385,7 +462,7 @@ function autoBind() {
     const refresh = pull && pull.d >= 80;
     clearPull();
     if (!refresh || running) return;
-    if (!navigator.onLine) { msg("オフライン・保存済みデータを表示しています。"); return; }
+    const reason=syncBlock();if(reason){msg(reason);return;}
     if (!connected()) {
       if (validConfig(config)) el("drive-login").click();
       else msg("Drive 同期設定を完了してください。");
@@ -402,6 +479,7 @@ function autoBind() {
 
 onFeedbackSaved = () => { showPending(); clearTimeout(queuedTimer); queuedTimer = setTimeout(sync, 1500); };
 readerReady.then(async () => {
+  await loadSyncPolicy();
   await loadConfig();
   protectStorage();
   el("drive-client").value = config.client || "";
@@ -436,6 +514,7 @@ document.addEventListener("visibilitychange", () => {
     sync();
   }
 });
-window.addEventListener("online", () => sync());
-window.addEventListener("offline",()=>{update();msg("オフライン・端末内データを利用できます。");});
+window.addEventListener("online", networkChanged);
+window.addEventListener("offline", networkChanged);
+connection()?.addEventListener?.('change',networkChanged);
 })();
