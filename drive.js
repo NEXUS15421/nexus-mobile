@@ -313,11 +313,12 @@ async function sync() {
   try {
     const m = await meta(config.data);
     if (m.trashed || m.name !== "NEXUS_Mobile_Data.json" || Number(m.size) > 20000000) throw Error("同期データを再選択してください。");
-    if (!m.version || downloaded?.id !== config.data || downloaded.version !== m.version || downloaded.snapshot !== snapshot) {
+    const revision=snapshot._nexusDriveRevision;
+    if (!m.version || revision?.id!==config.data || revision.version!==String(m.version)) {
       const response = await request(`${endpoint}/${idPath(config.data)}?alt=media`);
-      await readSnapshot(await response.blob());
-      downloaded = {id: config.data, version: m.version, snapshot};
+      await readSnapshot(await response.blob(),m.version?{id:config.data,version:String(m.version)}:null);
     }
+    downloaded = {id: config.data, version: m.version, snapshot};
     let batch = await store("drive-outbox");
     if (batch && await acknowledge(batch, snapshot.receipts?.[batch.name])) batch = null;
     await writes;

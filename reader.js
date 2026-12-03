@@ -41,11 +41,15 @@ function feedbackRows() {
   return Array.isArray(snapshot.feedback) ? snapshot.feedback : [];
 }
 
+// Keep the already downloaded snapshot in memory; never scan all cards on every swipe.
+let rowCache={snapshot:null,events:null,tips:[],library:[]};
 function currentRows() {
-  const saved = savedKeys();
-  if (selected === "tips") return snapshot.news.filter(row => row.tip);
-  if (selected === "news") return snapshot.news;
-  if (selected === "library") return snapshot.news.filter(row => saved.has(row.id + "\tarticle"));
+  if(rowCache.snapshot!==snapshot||rowCache.events!==events){
+    const saved=savedKeys();
+    rowCache={snapshot,events,tips:snapshot.news.filter(row=>row.tip),library:snapshot.news.filter(row=>saved.has(row.id+"\tarticle"))};
+  }
+  if(selected==="tips")return rowCache.tips;
+  if(selected==="library")return rowCache.library;
   return snapshot.news;
 }
 
@@ -314,7 +318,7 @@ for (const [key, label] of Object.entries(tabs).filter(([k])=>!["news","me"].inc
   };
 }
 
-async function readSnapshot(file) {
+async function readSnapshot(file, driveRevision=null) {
   if (file.size > 20_000_000) throw new Error();
   const data = JSON.parse(await file.text());
   if (data.version !== 1 || !Array.isArray(data.news) || !Array.isArray(data.personas) ||
@@ -325,11 +329,17 @@ async function readSnapshot(file) {
     throw new Error("同期データの形式を確認してください。");
   }
   if(data.organizer!==undefined){const o=data.organizer;if(!o||o.version!==1||!Array.isArray(o.memos)||!Array.isArray(o.tasks)||!Array.isArray(o.notices)||o.memos.some(r=>!r||typeof r.id!=="string"||typeof r.title!=="string"||typeof r.body!=="string"||typeof r.revision!=="string")||o.tasks.some(r=>!r||typeof r.id!=="string"||typeof r.title!=="string"||typeof r.revision!=="string"||!Array.isArray(r.weekdays)||!Array.isArray(r.completed)))throw Error("メモ・TODOの同期データが不正です。");}
+  // Locally assigned revision travels atomically with the cached snapshot.
+  // Never trust a revision field supplied by the imported JSON itself.
+  delete data._nexusDriveRevision;
+  if(driveRevision)data._nexusDriveRevision=driveRevision;
   if (JSON.stringify(data) !== JSON.stringify(snapshot)) {
     await store("snapshot", data);
-    const currentId=currentRows().at(deckIndex[selected]||0)?.id;
+    const originalTab=selected, positions={};
+    for(const tab of Object.keys(deckIndex)){selected=tab;positions[tab]=currentRows().at(deckIndex[tab]||0)?.id;}
     snapshot = data;
-    if(Object.hasOwn(deckIndex,selected)&&currentId){const i=currentRows().findIndex(x=>x.id===currentId);if(i>=0)deckIndex[selected]=i;}
+    for(const tab of Object.keys(deckIndex)){selected=tab;const i=currentRows().findIndex(x=>x.id===positions[tab]);if(i>=0)deckIndex[tab]=i;}
+    selected=originalTab;
     render();
   }
   byId("status").textContent = "同期データを読み込みました。";
