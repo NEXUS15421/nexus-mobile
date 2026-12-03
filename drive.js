@@ -1,143 +1,321 @@
 "use strict";
 // Browser-only OAuth: tokens are deliberately ephemeral, and never sent to NEXUS/GitHub.
 (() => {
-const el=id=>document.getElementById(id), msg=text=>{el("drive-status").textContent=text};
-const scope="https://www.googleapis.com/auth/drive.file", endpoint="https://www.googleapis.com/drive/v3/files";
-let config={}, token="", expires=0, running=false, pickerPromise=null, queuedTimer=null, downloaded=null;
-const validConfig=c=>/^[0-9]+-[\w-]+\.apps\.googleusercontent\.com$/.test(c.client||"") && /^[\w-]{20,}$/.test(c.key||"") && /^\d+$/.test(c.project||"");
-const connected=()=>Boolean(token && Date.now()<expires-30000);
-const idPath=id=>encodeURIComponent(id);
-function update(){
- el("drive-login").textContent=connected()?"Drive 接続中":"Google Drive に接続";
- el("drive-login").disabled=!validConfig(config)||running||connected(); el("drive-config-save").disabled=running; el("drive-refresh").disabled=!connected()||!config.data||running;
- for(const k of ["data","events"])el("drive-pick-"+k).disabled=!connected()||running;
+const el = id => document.getElementById(id);
+const scope = "https://www.googleapis.com/auth/drive.file";
+const endpoint = "https://www.googleapis.com/drive/v3/files";
+let config = {}, token = "", expires = 0, running = false, pickerPromise = null, queuedTimer = null, downloaded = null;
+const validConfig = c => /^[0-9]+-[\w-]+\.apps\.googleusercontent\.com$/.test(c.client || "") && /^[\w-]{20,}$/.test(c.key || "") && /^\d+$/.test(c.project || "");
+const connected = () => Boolean(token && Date.now() < expires - 30000);
+const idPath = id => encodeURIComponent(id);
+
+function setPill(state, text) {
+  const pill = el("drive-pill");
+  if (!pill) return;
+  pill.className = `drive-pill ${state}`;
+  pill.textContent = text;
 }
-function loadScript(src){return new Promise((resolve,reject)=>{const s=document.createElement("script");s.src=src;s.onload=resolve;s.onerror=()=>reject(Error("Googleライブラリを読み込めません"));document.head.append(s);});}
+
+function msg(text) {
+  el("drive-status").textContent = text;
+}
+
+function update() {
+  el("drive-login").textContent = connected() ? "Drive 接続中" : "Google Drive に接続";
+  el("drive-login").disabled = !validConfig(config) || running || connected();
+  el("drive-config-save").disabled = running;
+  el("drive-refresh").disabled = !connected() || !config.data || running;
+  for (const k of ["data", "events"]) el("drive-pick-" + k).disabled = !connected() || running;
+
+  if (running) setPill("is-syncing", "同期中");
+  else if (connected()) setPill("is-online", config.data ? "接続中" : "接続済み");
+  else if (validConfig(config)) setPill("is-offline", "未接続");
+  else setPill("is-offline", "要設定");
+}
+
+function loadScript(src) {
+  return new Promise((resolve, reject) => {
+    const s = document.createElement("script");
+    s.src = src;
+    s.onload = resolve;
+    s.onerror = () => reject(Error("Googleライブラリを読み込めません"));
+    document.head.append(s);
+  });
+}
 let gis;
-function warm(){if(!gis)gis=loadScript("https://accounts.google.com/gsi/client").catch(()=>{gis=null;msg("Google認証の読み込みに失敗しました。オンラインで再試行してください。");});return gis;}
-async function persist(){await store("drive-config",config);update()}
-function revokeLocal(){token="";expires=0;downloaded=null;update()}
-function errorText(e){return e instanceof Error?e.message:"同期に失敗しました"}
-async function request(url,opts={}){
- if(!connected())throw Error("Google Driveへの再接続が必要です。");
- const response=await fetch(url,{...opts,headers:{...opts.headers,Authorization:`Bearer ${token}`},cache:"no-store",signal:AbortSignal.timeout(30000)});
- if(response.status===401){revokeLocal();throw Error("認証の有効期限が切れました。再接続してください。")}
- if(response.status===403||response.status===404)throw Error(`Drive HTTP ${response.status}: アクセス権またはファイルIDを確認し、必要に応じて再選択してください。`);
- if(!response.ok)throw Error(`Drive HTTP ${response.status}`);
- return response;
+function warm() {
+  if (!gis) gis = loadScript("https://accounts.google.com/gsi/client").catch(() => {
+    gis = null;
+    msg("Google認証の読み込みに失敗しました。オンラインで再試行してください。");
+  });
+  return gis;
 }
-async function meta(id){return (await request(`${endpoint}/${idPath(id)}?fields=id,name,mimeType,parents,trashed,size,version`)).json()}
-async function loadPicker(){
- if(!pickerPromise)pickerPromise=(async()=>{if(!globalThis.gapi)await loadScript("https://apis.google.com/js/api.js");await new Promise((res,rej)=>gapi.load("picker",{callback:res,onerror:rej,timeout:15000,ontimeout:rej}));})().catch(()=>{pickerPromise=null;throw Error("Google Pickerの読み込みに失敗しました。")});
- return pickerPromise;
+async function persist() { await store("drive-config", config); update(); }
+function revokeLocal() { token = ""; expires = 0; downloaded = null; update(); }
+function errorText(e) { return e instanceof Error ? e.message : "同期に失敗しました"; }
+
+async function request(url, opts = {}) {
+  if (!connected()) throw Error("Google Driveへの再接続が必要です。");
+  const response = await fetch(url, {...opts, headers: {...opts.headers, Authorization: `Bearer ${token}`}, cache: "no-store", signal: AbortSignal.timeout(30000)});
+  if (response.status === 401) { revokeLocal(); throw Error("認証の有効期限が切れました。再接続してください。"); }
+  if (response.status === 403 || response.status === 404) throw Error(`Drive HTTP ${response.status}: アクセス権またはファイルIDを確認し、必要に応じて再選択してください。`);
+  if (!response.ok) throw Error(`Drive HTTP ${response.status}`);
+  return response;
 }
-async function choose(kind){
- try{
-  await loadPicker();if(!connected())throw Error("再接続してください。");
-  const p=google.picker, view=new p.DocsView(p.ViewId.DOCS).setIncludeFolders(true).setSelectFolderEnabled(kind==="events");
-  if(kind==="events")view.setMimeTypes("application/vnd.google-apps.folder");
-  const picker=new p.PickerBuilder().addView(view).setOAuthToken(token).setDeveloperKey(config.key).setAppId(config.project).setOrigin(location.origin).setCallback(async data=>{
-   if(data.action!==p.Action.PICKED)return;
-   try{
-    const selected=await meta(data.docs[0].id);
-    if(selected.trashed|| (kind==="data"?(selected.name!=="NEXUS_Mobile_Data.json"||selected.mimeType==="application/vnd.google-apps.folder"):(selected.name!=="events"||selected.mimeType!=="application/vnd.google-apps.folder")))throw Error(kind==="data"?"NEXUS_Mobile_Data.json を選択してください。":"91_Mobile 内の events フォルダを選択してください。");
-    const otherId=config[kind==="data"?"events":"data"];
-    if(otherId){const other=await meta(otherId);if(!selected.parents?.some(x=>other.parents?.includes(x)))throw Error("同期データとeventsは同じ91_Mobile内を指定してください。")}
-    config[kind]=selected.id;await persist();msg("選択を保存しました。");await sync();
-   }catch(e){msg(errorText(e))}
-  }).build();picker.setVisible(true);
- }catch(e){msg(errorText(e))}
+async function meta(id) { return (await request(`${endpoint}/${idPath(id)}?fields=id,name,mimeType,parents,trashed,size,version`)).json(); }
+async function loadPicker() {
+  if (!pickerPromise) pickerPromise = (async () => {
+    if (!globalThis.gapi) await loadScript("https://apis.google.com/js/api.js");
+    await new Promise((resolve, reject) => gapi.load("picker", {callback: resolve, onerror: reject, timeout: 15000, ontimeout: reject}));
+  })().catch(() => {
+    pickerPromise = null;
+    throw Error("Google Pickerの読み込みに失敗しました。");
+  });
+  return pickerPromise;
 }
-el("drive-config-save").onclick=async()=>{
- const next={client:el("drive-client").value.trim(),key:el("drive-key").value.trim(),project:el("drive-project").value.trim()};
- if(!validConfig(next)){msg("クライアントID・APIキー・数字のプロジェクト番号を確認してください。");return;}
- if(await store("drive-outbox") && (next.client!==config.client||next.project!==config.project)){msg("未確認の送信があります。現在の設定でPCに取り込んでから変更してください。");return;}
- if(next.client===config.client&&next.project===config.project)Object.assign(next,{data:config.data,events:config.events});
- revokeLocal();config=next;await persist();warm();msg("設定を保存しました。Google Drive に接続してください。");
-};
-el("drive-login").onclick=()=>{
- if(!globalThis.google?.accounts?.oauth2){warm();msg("Google認証を準備しています。もう一度押してください。");return;}
- try{google.accounts.oauth2.initTokenClient({client_id:config.client,scope,callback:async r=>{
-  if(r.error||!r.access_token||!google.accounts.oauth2.hasGrantedAllScopes(r,scope)){msg("Google Driveへのアクセス許可が必要です。" );return;}
-  token=r.access_token;expires=Date.now()+Number(r.expires_in||0)*1000;update();
-  if(config.data)await sync();else {el("drive-settings").open=true;msg("接続しました。同期データを選択してください。");}
- },error_callback:()=>msg("認証画面を開けませんでした。Safari/Chromeで再試行してください。")}).requestAccessToken({prompt:""});}catch(e){msg(errorText(e))}
-};
-el("drive-pick-data").onclick=()=>choose("data");el("drive-pick-events").onclick=()=>choose("events");
-el("drive-disconnect").onclick=()=>{const old=token;revokeLocal();if(old)google.accounts.oauth2.revoke(old,()=>{});msg("接続を解除しました。端末のキャッシュ・未送信操作は保持します。")};
-async function sha256(text){return [...new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(text)))].map(b=>b.toString(16).padStart(2,"0")).join("")}
-async function acknowledge(batch,receipt){
- if(!receipt||receipt.sha256!==batch.sha)return false;
- if(receipt.invalid||receipt.applied+receipt.duplicate!==batch.ids.length){throw Error("PCが一部の評価を受理できませんでした。未確認の操作を保持しています。PC側のログを確認してください。")}
- const ids=new Set(batch.ids);
- writes=writes.then(async()=>{const next=events.filter(e=>!ids.has(e.id));await store("events",next);events=next;await store("drive-outbox",null);render()});await writes;return true;
+
+async function choose(kind) {
+  try {
+    await loadPicker();
+    if (!connected()) throw Error("再接続してください。");
+    const p = google.picker;
+    const view = new p.DocsView(p.ViewId.DOCS).setIncludeFolders(true).setSelectFolderEnabled(kind === "events");
+    if (kind === "events") view.setMimeTypes("application/vnd.google-apps.folder");
+    const picker = new p.PickerBuilder()
+      .addView(view)
+      .setOAuthToken(token)
+      .setDeveloperKey(config.key)
+      .setAppId(config.project)
+      .setOrigin(location.origin)
+      .setCallback(async data => {
+        if (data.action !== p.Action.PICKED) return;
+        try {
+          const selected = await meta(data.docs[0].id);
+          if (selected.trashed || (kind === "data"
+            ? (selected.name !== "NEXUS_Mobile_Data.json" || selected.mimeType === "application/vnd.google-apps.folder")
+            : (selected.name !== "events" || selected.mimeType !== "application/vnd.google-apps.folder"))) {
+            throw Error(kind === "data" ? "NEXUS_Mobile_Data.json を選択してください。" : "91_Mobile 内の events フォルダを選択してください。");
+          }
+          const otherId = config[kind === "data" ? "events" : "data"];
+          if (otherId) {
+            const other = await meta(otherId);
+            if (!selected.parents?.some(x => other.parents?.includes(x))) throw Error("同期データとeventsは同じ91_Mobile内を指定してください。");
+          }
+          config[kind] = selected.id;
+          await persist();
+          msg("選択を保存しました。");
+          await sync();
+        } catch (e) { msg(errorText(e)); }
+      }).build();
+    picker.setVisible(true);
+  } catch (e) { msg(errorText(e)); }
 }
-async function upload(batch){
- if(batch.folder!==config.events)throw Error("送信待ちの評価があります。元のeventsフォルダを選択してください。");
- // The pre-generated Drive ID is persisted before upload; retry never creates a second file.
- const boundary="nexus_"+crypto.randomUUID().replaceAll("-", "");
- const body=`--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify({id:batch.fileId,name:batch.name,parents:[batch.folder],mimeType:"application/json"})}\r\n--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${batch.text}\r\n--${boundary}--\r\n`;
- try{await request("https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id",{method:"POST",headers:{"Content-Type":`multipart/related; boundary=${boundary}`},body});}
- catch(e){if(!String(e.message).includes("HTTP 409"))throw e;const m=await meta(batch.fileId);if(m.name!==batch.name||!m.parents?.includes(batch.folder))throw e;const response=await request(`${endpoint}/${idPath(batch.fileId)}?alt=media`);if(await sha256(await response.text())!==batch.sha)throw Error("送信済みファイルの内容が一致しません。");}
- batch.sent=true;await store("drive-outbox",batch);
-}
-async function sync(){
- if(running)return;
- if(!connected()||!config.data)return;
- if(!navigator.onLine){msg("オフライン・保存済みデータを表示しています。");return;}
- running=true;update();
- try{
-  const m=await meta(config.data);if(m.trashed||m.name!=="NEXUS_Mobile_Data.json"||Number(m.size)>20000000)throw Error("同期データを再選択してください。");
-  // Avoid repeatedly downloading an unchanged large snapshot. A manual import
-  // replaces the snapshot object, so the next Drive sync still refreshes it.
-  if(!m.version||downloaded?.id!==config.data||downloaded.version!==m.version||downloaded.snapshot!==snapshot){
-   const response=await request(`${endpoint}/${idPath(config.data)}?alt=media`);
-   await readSnapshot(await response.blob());downloaded={id:config.data,version:m.version,snapshot};
+
+el("drive-config-save").onclick = async () => {
+  const next = {client: el("drive-client").value.trim(), key: el("drive-key").value.trim(), project: el("drive-project").value.trim()};
+  if (!validConfig(next)) { msg("クライアントID・APIキー・数字のプロジェクト番号を確認してください。"); return; }
+  if (await store("drive-outbox") && (next.client !== config.client || next.project !== config.project)) {
+    msg("未確認の送信があります。現在の設定でPCに取り込んでから変更してください。");
+    return;
   }
-  let batch=await store("drive-outbox");
-  if(batch && await acknowledge(batch,snapshot.receipts?.[batch.name]))batch=null;
+  if (next.client === config.client && next.project === config.project) Object.assign(next, {data: config.data, events: config.events});
+  revokeLocal();
+  config = next;
+  await persist();
+  warm();
+  msg("設定を保存しました。Google Drive に接続してください。");
+};
+
+el("drive-login").onclick = () => {
+  if (!globalThis.google?.accounts?.oauth2) {
+    warm();
+    msg("Google認証を準備しています。もう一度押してください。");
+    return;
+  }
+  try {
+    google.accounts.oauth2.initTokenClient({
+      client_id: config.client,
+      scope,
+      callback: async r => {
+        if (r.error || !r.access_token || !google.accounts.oauth2.hasGrantedAllScopes(r, scope)) {
+          msg("Google Driveへのアクセス許可が必要です。");
+          return;
+        }
+        token = r.access_token;
+        expires = Date.now() + Number(r.expires_in || 0) * 1000;
+        update();
+        if (config.data) await sync();
+        else {
+          el("drive-settings").open = true;
+          msg("接続しました。同期データを選択してください。");
+        }
+      },
+      error_callback: () => msg("認証画面を開けませんでした。Safari/Chromeで再試行してください。")
+    }).requestAccessToken({prompt: ""});
+  } catch (e) { msg(errorText(e)); }
+};
+
+el("drive-pick-data").onclick = () => choose("data");
+el("drive-pick-events").onclick = () => choose("events");
+el("drive-disconnect").onclick = () => {
+  const old = token;
+  revokeLocal();
+  if (old) google.accounts.oauth2.revoke(old, () => {});
+  msg("接続を解除しました。端末のキャッシュ・未送信操作は保持します。");
+};
+
+async function sha256(text) {
+  return [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)))].map(b => b.toString(16).padStart(2, "0")).join("");
+}
+
+async function acknowledge(batch, receipt) {
+  if (!receipt || receipt.sha256 !== batch.sha) return false;
+  if (receipt.invalid || receipt.applied + receipt.duplicate !== batch.ids.length) {
+    throw Error("PCが一部の評価を受理できませんでした。未確認の操作を保持しています。PC側のログを確認してください。");
+  }
+  const ids = new Set(batch.ids);
+  writes = writes.then(async () => {
+    const next = events.filter(e => !ids.has(e.id));
+    await store("events", next);
+    events = next;
+    await store("drive-outbox", null);
+    render();
+  });
   await writes;
-  if(!config.events){msg("閲覧同期完了。評価を同期するにはeventsフォルダを選択してください。");return;}
-  if(!batch && events.length){
-   const folder=await meta(config.events);if(folder.trashed||folder.name!=="events"||folder.mimeType!=="application/vnd.google-apps.folder"||!folder.parents?.some(x=>m.parents?.includes(x)))throw Error("同期データとeventsフォルダの場所が一致しません。");
-   const items=events.slice(0,500),text=JSON.stringify({version:1,events:items});
-   const generated=await (await request(`${endpoint}/generateIds?count=1&space=drive&type=files`)).json();
-   if(!generated.ids?.[0])throw Error("DriveのファイルIDを取得できませんでした。");
-   batch={ids:items.map(e=>e.id),text,sha:await sha256(text),name:`NEXUS_Mobile_Feedback-${crypto.randomUUID()}.json`,folder:config.events,fileId:generated.ids[0],sent:false};await store("drive-outbox",batch);
+  return true;
+}
+
+async function upload(batch) {
+  if (batch.folder !== config.events) throw Error("送信待ちの評価があります。元のeventsフォルダを選択してください。");
+  const boundary = "nexus_" + crypto.randomUUID().replaceAll("-", "");
+  const body = `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify({id: batch.fileId, name: batch.name, parents: [batch.folder], mimeType: "application/json"})}\r\n--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${batch.text}\r\n--${boundary}--\r\n`;
+  try {
+    await request("https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id", {method: "POST", headers: {"Content-Type": `multipart/related; boundary=${boundary}`}, body});
+  } catch (e) {
+    if (!String(e.message).includes("HTTP 409")) throw e;
+    const m = await meta(batch.fileId);
+    if (m.name !== batch.name || !m.parents?.includes(batch.folder)) throw e;
+    const response = await request(`${endpoint}/${idPath(batch.fileId)}?alt=media`);
+    if (await sha256(await response.text()) !== batch.sha) throw Error("送信済みファイルの内容が一致しません。");
   }
-  if(batch&&!batch.sent)await upload(batch);
-  msg(batch?`閲覧同期完了・評価${batch.ids.length}件はPC取り込み確認待ち（端末に保持）`:`同期完了 ${new Date().toLocaleTimeString("ja-JP")}`);
- }catch(e){msg(errorText(e));}finally{running=false;update()}
+  batch.sent = true;
+  await store("drive-outbox", batch);
 }
-el("drive-refresh").onclick=sync;
-// Use a top-of-page gesture, not an automatic popup on load. The browser must
-// receive a real user gesture to open OAuth. Cached data survives a cancelled login.
-let pull=null;
-const pullStatus=el("pull-status");
-function clearPull(){pull=null;pullStatus.hidden=true;}
-function startPull(e){
- if(e.touches.length!==1||window.scrollY>2||e.target.closest("button,input,textarea,select,summary,a"))return;
- pull={x:e.touches[0].clientX,y:e.touches[0].clientY,d:0};
+
+async function sync() {
+  if (running) return;
+  if (!connected() || !config.data) return;
+  if (!navigator.onLine) { msg("オフライン・保存済みデータを表示しています。"); return; }
+  running = true;
+  update();
+  try {
+    const m = await meta(config.data);
+    if (m.trashed || m.name !== "NEXUS_Mobile_Data.json" || Number(m.size) > 20000000) throw Error("同期データを再選択してください。");
+    if (!m.version || downloaded?.id !== config.data || downloaded.version !== m.version || downloaded.snapshot !== snapshot) {
+      const response = await request(`${endpoint}/${idPath(config.data)}?alt=media`);
+      await readSnapshot(await response.blob());
+      downloaded = {id: config.data, version: m.version, snapshot};
+    }
+    let batch = await store("drive-outbox");
+    if (batch && await acknowledge(batch, snapshot.receipts?.[batch.name])) batch = null;
+    await writes;
+    if (!config.events) {
+      msg("閲覧同期完了。評価を同期するにはeventsフォルダを選択してください。");
+      return;
+    }
+    if (!batch && events.length) {
+      const folder = await meta(config.events);
+      if (folder.trashed || folder.name !== "events" || folder.mimeType !== "application/vnd.google-apps.folder" || !folder.parents?.some(x => m.parents?.includes(x))) {
+        throw Error("同期データとeventsフォルダの場所が一致しません。");
+      }
+      const items = events.slice(0, 500);
+      const text = JSON.stringify({version: 1, events: items});
+      const generated = await (await request(`${endpoint}/generateIds?count=1&space=drive&type=files`)).json();
+      if (!generated.ids?.[0]) throw Error("DriveのファイルIDを取得できませんでした。");
+      batch = {ids: items.map(e => e.id), text, sha: await sha256(text), name: `NEXUS_Mobile_Feedback-${crypto.randomUUID()}.json`, folder: config.events, fileId: generated.ids[0], sent: false};
+      await store("drive-outbox", batch);
+    }
+    if (batch && !batch.sent) await upload(batch);
+    msg(batch ? `閲覧同期完了・評価${batch.ids.length}件はPC取り込み確認待ち（端末に保持）` : `同期完了 ${new Date().toLocaleTimeString("ja-JP")}`);
+  } catch (e) {
+    msg(errorText(e));
+  } finally {
+    running = false;
+    update();
+  }
 }
-function movePull(e){
- if(!pull||e.touches.length!==1)return;
- const t=e.touches[0],dy=t.clientY-pull.y;
- if(Math.abs(t.clientX-pull.x)>Math.max(35,dy)||window.scrollY>2||dy<0){clearPull();return;}
- pull.d=dy;if(dy>16){pullStatus.hidden=false;pullStatus.textContent=dy>=80?"離して同期":"↓ 引っ張って更新";if(e.cancelable)e.preventDefault();}
+
+autoBind();
+function autoBind() {
+  el("drive-refresh").onclick = sync;
+  let pull = null;
+  const pullStatus = el("pull-status");
+  function clearPull() { pull = null; pullStatus.hidden = true; }
+  function startPull(e) {
+    if (e.touches.length !== 1 || window.scrollY > 2 || e.target.closest("button,input,textarea,select,summary,a")) return;
+    pull = {x: e.touches[0].clientX, y: e.touches[0].clientY, d: 0};
+  }
+  function movePull(e) {
+    if (!pull || e.touches.length !== 1) return;
+    const t = e.touches[0], dy = t.clientY - pull.y;
+    if (Math.abs(t.clientX - pull.x) > Math.max(35, dy) || window.scrollY > 2 || dy < 0) { clearPull(); return; }
+    pull.d = dy;
+    if (dy > 16) {
+      pullStatus.hidden = false;
+      pullStatus.textContent = dy >= 80 ? "離して同期" : "↓ 引っ張って更新";
+      if (e.cancelable) e.preventDefault();
+    }
+  }
+  function endPull() {
+    const refresh = pull && pull.d >= 80;
+    clearPull();
+    if (!refresh || running) return;
+    if (!navigator.onLine) { msg("オフライン・保存済みデータを表示しています。"); return; }
+    if (!connected()) {
+      if (validConfig(config)) el("drive-login").click();
+      else msg("Drive 同期設定を完了してください。");
+      return;
+    }
+    if (!config.data) { msg("同期データを選択してください。"); return; }
+    sync();
+  }
+  document.addEventListener("touchstart", startPull, {passive: true});
+  document.addEventListener("touchmove", movePull, {passive: false});
+  document.addEventListener("touchend", endPull, {passive: true});
+  document.addEventListener("touchcancel", clearPull, {passive: true});
 }
-function endPull(){
- const refresh=pull&&pull.d>=80;clearPull();if(!refresh||running)return;
- if(!navigator.onLine){msg("オフライン・保存済みデータを表示しています。");return;}
- if(!connected()){if(validConfig(config))el("drive-login").click();else msg("Drive 同期設定を完了してください。");return;}
- if(!config.data){msg("同期データを選択してください。");return;}
- sync();
-}
-document.addEventListener("touchstart",startPull,{passive:true});
-document.addEventListener("touchmove",movePull,{passive:false});
-document.addEventListener("touchend",endPull,{passive:true});
-document.addEventListener("touchcancel",clearPull,{passive:true});
-onFeedbackSaved=()=>{clearTimeout(queuedTimer);queuedTimer=setTimeout(sync,1500)};
-readerReady.then(async()=>{config=await store("drive-config")||{};el("drive-client").value=config.client||"";el("drive-key").value=config.key||"";el("drive-project").value=config.project||"";if(validConfig(config)){warm();msg(events.length?`未接続・端末に評価${events.length}件を保持。接続して同期してください。`:"Drive未接続・キャッシュを閲覧できます。");}else el("drive-settings").open=true;update();}).catch(()=>msg("端末の保存領域を開けませんでした。"));
-setInterval(()=>{if(token&&!connected()){revokeLocal();msg("認証期限切れ。再接続してください。キャッシュは閲覧できます。");}else if(!document.hidden&&navigator.onLine&&document.activeElement?.tagName!=="TEXTAREA")sync()},120000);
-document.addEventListener("visibilitychange",()=>{if(document.hidden)return;if(token&&!connected()){revokeLocal();msg("認証期限切れ。再接続してください。キャッシュは閲覧できます。");}else if(connected()&&document.activeElement?.tagName!=="TEXTAREA")sync()});window.addEventListener("online",()=>sync());
+
+onFeedbackSaved = () => { clearTimeout(queuedTimer); queuedTimer = setTimeout(sync, 1500); };
+readerReady.then(async () => {
+  config = await store("drive-config") || {};
+  el("drive-client").value = config.client || "";
+  el("drive-key").value = config.key || "";
+  el("drive-project").value = config.project || "";
+  if (validConfig(config)) {
+    warm();
+    msg(events.length ? `未接続・端末に評価${events.length}件を保持。接続して同期してください。` : "Drive未接続・キャッシュを閲覧できます。");
+  } else {
+    el("drive-settings").open = true;
+    msg("Drive 同期設定を入力してください。");
+  }
+  update();
+}).catch(() => msg("端末の保存領域を開けませんでした。"));
+setInterval(() => {
+  if (token && !connected()) {
+    revokeLocal();
+    msg("認証期限切れ。再接続してください。キャッシュは閲覧できます。");
+  } else if (!document.hidden && navigator.onLine && document.activeElement?.tagName !== "TEXTAREA") {
+    sync();
+  }
+}, 120000);
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) return;
+  if (token && !connected()) {
+    revokeLocal();
+    msg("認証期限切れ。再接続してください。キャッシュは閲覧できます。");
+  } else if (connected() && document.activeElement?.tagName !== "TEXTAREA") {
+    sync();
+  }
+});
+window.addEventListener("online", () => sync());
 })();
