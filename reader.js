@@ -365,6 +365,22 @@ for (const [key, label] of Object.entries(tabs).filter(([k])=>!["news","me"].inc
   };
 }
 
+// The layout viewport and visible viewport can diverge as mobile browser chrome moves.
+// Measure only the independent nav element; never reset scroll or touch stored data.
+function keepMobileNavVisible(){
+  const bar=byId('tabs'), root=document.documentElement, vv=window.visualViewport;
+  if(!bar||!root)return;
+  const offset=vv&&Math.abs(vv.scale-1)<.05?Math.max(0,root.clientHeight-vv.height-vv.offsetTop):0;
+  root.style.setProperty('--nx-nav-offset',`${offset}px`);
+  const height=bar.getBoundingClientRect().height;
+  if(height>0)root.style.setProperty('--nx-nav-height',`${Math.ceil(height)}px`);
+}
+window.addEventListener('resize',keepMobileNavVisible,{passive:true});
+window.visualViewport?.addEventListener('resize',keepMobileNavVisible,{passive:true});
+window.visualViewport?.addEventListener('scroll',keepMobileNavVisible,{passive:true});
+if(typeof ResizeObserver==='function')new ResizeObserver(keepMobileNavVisible).observe(byId('tabs'));
+keepMobileNavVisible();
+
 async function readSnapshot(file, driveRevision=null) {
   if (file.size > 20_000_000) throw new Error();
   const data = JSON.parse(await file.text());
