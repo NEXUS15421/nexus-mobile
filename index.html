@@ -5,21 +5,22 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://accounts.google.com/gsi/client https://apis.google.com https://*.googleapis.com; style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/; connect-src https://www.googleapis.com https://accounts.google.com/gsi/ https://*.googleapis.com; frame-src https://accounts.google.com/gsi/ https://docs.google.com https://drive.google.com https://*.googleapis.com; worker-src 'self'; manifest-src 'self'; img-src 'self' data: https://*.gstatic.com https://*.googleusercontent.com; base-uri 'none'; form-action 'none'">
 <link rel="stylesheet" href="./reader.css">
 <link rel="manifest" href="./manifest.webmanifest">
-<meta name="theme-color" content="#164d79">
+<meta name="theme-color" content="#262523">
 <title>NEXUS Mobile</title>
 <body>
   <div class="bg-orb orb-a"></div>
   <div class="bg-orb orb-b"></div>
   <header class="app-header">
     <div class="title-row">
-      <div>
-        <p class="eyebrow">Personal AI System</p>
-        <h1>NEXUS Mobile</h1>
+      <div class="mobile-brand">
+        <button id="core-status" type="button" aria-label="同期状況と設定" title="同期状況と設定"><svg viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="18" class="core-ring"/><ellipse cx="24" cy="24" rx="20" ry="10" transform="rotate(45 24 24)"/><ellipse cx="24" cy="24" rx="20" ry="10" transform="rotate(-45 24 24)"/><path d="M12 17L24 10 36 20 30 36 12 30 12 17 24 24 36 20M24 10L24 24 30 36M12 30L24 24"/><g class="core-nodes"><circle cx="12" cy="17" r="1.7"/><circle cx="24" cy="10" r="1.7"/><circle cx="36" cy="20" r="1.7"/><circle cx="30" cy="36" r="1.7"/><circle cx="12" cy="30" r="1.7"/><circle cx="24" cy="24" r="3"/></g></svg></button>
+        <h1>NEXUS <small>MOBILE</small></h1>
       </div>
-      <div class="drive-state-wrap">
+      <div class="header-right"><div class="drive-state-wrap">
         <span id="drive-pill" class="drive-pill is-offline">未接続</span>
-        <button id="drive-login" class="primary-button" type="button">Google Drive に接続</button>
+        <button id="drive-login" class="primary-button" type="button">Drive に接続</button>
       </div>
+      <button id="notice-open" type="button" aria-label="お知らせ" aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/></svg><span id="notice-count" hidden>0</span></button></div>
     </div>
 
     <div class="top-actions">
@@ -27,8 +28,8 @@
       <button type="button" class="ghost-button" id="settings-open">設定・同期</button>
     </div>
 
-    <button id="reminder-jump" class="reminder-jump" type="button" hidden></button>
     <p id="drive-status" class="status-text" role="status">Drive 未接続</p>
+    <label id="quick-keep-wrap" class="quick-keep" hidden><input id="quick-keep" type="checkbox"> この端末で接続を保持（専用端末のみ）</label>
 
     
   </header>
@@ -51,7 +52,9 @@
   <p id="wifi-sync-state" class="settings-note" role="status">同期設定を読み込んでいます。</p>
   <p class="settings-note">設定はこの端末に自動保存します。接続種別を判別できないブラウザでは、安全のため同期を停止します。</p>
   <label class="keep-connection"><input type="checkbox" id="keep-drive-connection" disabled> この端末で接続を保持（有効期限内）</label>
-  <p class="settings-note">自分専用の端末でのみ有効にしてください。短時間有効な認証情報をブラウザ内に保存します。期限切れ後は再接続が必要です。</p>
+  <p class="settings-note">自分専用の端末でのみ有効にしてください。短時間有効な認証情報をブラウザ内に保存します。期限切れ後は再接続ボタンで更新します。メモ・TODOの利用は接続不要です。</p>
+  <p id="auth-expiry" class="settings-note" role="status"></p>
+  <button id="renew-drive" type="button" hidden>接続を更新</button>
   <p id="storage-state" class="settings-note">端末の保存状態を確認しています。</p>
   <button id="protect-storage" type="button">端末データの保持を強化</button>
 </section>
@@ -97,9 +100,16 @@
       <p id="status" class="status-text" role="status"></p>
     </details>
   </dialog>
+  <dialog id="notice-drawer" aria-labelledby="notice-title">
+    <header class="notice-header"><div><h2 id="notice-title">お知らせ</h2><p id="notice-summary" role="status"></p></div><button id="notice-close" type="button" aria-label="お知らせを閉じる">×</button></header>
+    <div id="notice-filters" aria-label="お知らせの分類"></div>
+    <div id="notice-list"></div>
+    <footer id="notice-source"></footer>
+  </dialog>
   <nav id="tabs" aria-label="表示内容"></nav>
 
   <script src="./organizer.js" defer></script>
+  <script src="./notices.js" defer></script>
   <script src="./reader.js" defer></script>
   <script src="./drive.js" defer></script>
 

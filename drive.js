@@ -5,6 +5,7 @@ const el = id => document.getElementById(id);
 const scope = "https://www.googleapis.com/auth/drive.file";
 const endpoint = "https://www.googleapis.com/drive/v3/files";
 let config = {}, token = "", expires = 0, running = false, pickerPromise = null, queuedTimer = null, downloaded = null;
+let authPending=false, authGeneration=0;
 const validConfig = c => /^[0-9]+-[\w-]+\.apps\.googleusercontent\.com$/.test(c.client || "") && /^[\w-]{20,}$/.test(c.key || "") && /^\d+$/.test(c.project || "");
 const connected = () => Boolean(token && Date.now() < expires - 30000);
 const idPath = id => encodeURIComponent(id);
@@ -102,6 +103,7 @@ function setPill(state, text) {
   if (!pill) return;
   pill.className = `drive-pill ${state}`;
   pill.textContent = text;
+  const core=el("core-status");if(core){core.dataset.state=state;core.title=text+" · 同期状況と設定";}
 }
 
 function msg(text) {
@@ -133,10 +135,10 @@ async function showPending() {
 
 function update() {
   const login = el("drive-login");
-  login.textContent = connected() ? "Drive 接続済み" : validConfig(config)?"Drive に再接続":"Drive に接続";
-  login.disabled = !validConfig(config) || running || connected();
+  login.textContent = authPending?"接続中…":connected() ? "Drive 接続済み" : validConfig(config)?"再接続":"Drive に接続";
+  login.disabled = !validConfig(config) || running || connected() || authPending;
   login.classList.toggle("hidden", connected());
-  el("drive-config-save").disabled = running;
+  el("drive-config-save").disabled = running || authPending;
   el("drive-refresh").disabled = running;
   el("settings-sync-now").disabled = running;
   el("setup-sync-now").disabled = running;
@@ -144,7 +146,12 @@ function update() {
   el("settings-drive-login").textContent = connected() ? "接続済み" : "Google Driveに接続・再接続";
   setupState("step-config", validConfig(config));
   el('keep-drive-connection').checked=Boolean(config.keepConnection);
-  el('keep-drive-connection').disabled=running || !validConfig(config);
+  el('keep-drive-connection').disabled=running || authPending || !validConfig(config);
+  el('quick-keep').checked=Boolean(config.keepConnection);
+  el('quick-keep').disabled=running || authPending;
+  el('quick-keep-wrap').hidden=!validConfig(config)||connected()||Boolean(config.keepConnection);
+  el('auth-expiry').textContent=connected()?`接続有効期限：${new Date(expires).toLocaleString('ja-JP')}（端末時刻）`:'未接続でも保存済みのメモ・TODOを利用できます。';
+  el('renew-drive').hidden=!connected();el('renew-drive').disabled=running||authPending;
   el('saved-setup-state').textContent=validConfig(config)&&config.data&&config.events?'初回設定：保存済み（再選択不要）': '初回設定：未完了';
   setupState("step-auth", connected(), connected() ? "接続済み" : "未接続");
   setupState("step-data", Boolean(config.data), config.data ? "選択済み" : "未選択");
@@ -185,7 +192,7 @@ async function persist() {
   backupConfig();
   update();
 }
-function revokeLocal() { token = ""; expires = 0; downloaded = null; clearSession(); update(); }
+function revokeLocal() { authGeneration++;authPending=false;token = ""; expires = 0; downloaded = null; clearSession(); update(); }
 function errorText(e) { return e instanceof Error ? e.message : "同期に失敗しました"; }
 
 function requestSignal(){
@@ -311,28 +318,34 @@ el('wifi-only-sync').onchange=async e=>{
   msg(wifiOnly?'Wi-Fi接続時のみ同期する設定を保存しました。':'Wi-Fi制限を解除し、設定を保存しました。');
   networkChanged();
 };
-el('keep-drive-connection').onchange=async e=>{
+async function changeKeepConnection(e){
   const previous=Boolean(config.keepConnection);
   config.keepConnection=e.target.checked;
   if(!config.keepConnection)removeLocal(deviceKey);
   try{await persist();}catch(err){config.keepConnection=previous;update();msg(errorText(err));return;}
   if(connected()&&!rememberSession()){msg('この端末に接続情報を保持できませんでした。');return;}
   msg(config.keepConnection?'有効期限内の接続をこの端末で保持します。':'接続情報はタブを閉じると消えます。初回設定は保持します。');
-};
+}
+el('keep-drive-connection').onchange=changeKeepConnection;
+el('quick-keep').onchange=changeKeepConnection;
 el('protect-storage').onclick=()=>protectStorage(true);
-el("drive-login").onclick = () => {
+function authorizeDrive() {
+  if(authPending||running||!validConfig(config))return;
   const reason=syncBlock();if(reason){msg(reason);return;}
   if (!globalThis.google?.accounts?.oauth2) {
     warm();
     msg("Google認証を準備しています。もう一度押してください。");
     return;
   }
+  const generation=++authGeneration;authPending=true;update();
+  const done=()=>{if(generation!==authGeneration)return false;authPending=false;update();return true;};
   try {
     google.accounts.oauth2.initTokenClient({
       client_id: config.client,
       scope,
       callback: async r => {
-        if (r.error || !r.access_token || !google.accounts.oauth2.hasGrantedAllScopes(r, scope)) {
+        if(!done())return;
+        if (r.error || !r.access_token || !Number.isFinite(Number(r.expires_in)) || Number(r.expires_in)<=30 || !google.accounts.oauth2.hasGrantedAllScopes(r, scope)) {
           msg("Google Driveへのアクセス許可が必要です。");
           return;
         }
@@ -347,10 +360,14 @@ el("drive-login").onclick = () => {
           msg(config.data ? "接続しました。ステップ4で送信用フォルダを選んでください。" : "接続しました。ステップ3で受信用ファイルを選んでください。");
         }
       },
-      error_callback: () => msg("認証画面を開けませんでした。Safari/Chromeで再試行してください。")
+      error_callback: () => {if(done())msg("認証が中断されました。再接続ボタンで再試行できます。");}
     }).requestAccessToken({prompt: ""});
-  } catch (e) { msg(errorText(e)); }
-};
+  } catch (e) { if(done())msg(errorText(e)); }
+  // Some browsers report no callback when a popup closes. Allow a later explicit retry.
+  setTimeout(()=>{if(generation===authGeneration&&authPending){authGeneration++;authPending=false;update();msg("接続を確認できませんでした。必要なら再接続してください。");}},120000);
+}
+el("drive-login").onclick=authorizeDrive;
+el("renew-drive").onclick=authorizeDrive;
 
 el("drive-pick-data").onclick = () => choose("data");
 el("drive-pick-events").onclick = () => choose("events");
@@ -358,6 +375,7 @@ el("drive-disconnect").onclick = () => {
   const old = token;
   revokeLocal();
   if (old && globalThis.google?.accounts?.oauth2) google.accounts.oauth2.revoke(old, () => {});
+  window.NXMobileNoticeIssue?.(null);
   msg("接続を解除しました。端末のキャッシュ・未送信操作は保持します。");
 };
 
@@ -400,7 +418,7 @@ async function upload(batch) {
 }
 
 async function sync() {
-  if (running) return;
+  if (running || authPending) return;
   if (!connected() || !config.data) return;
   const reason=syncBlock();if(reason){msg(reason);update();return;}
   running = true;
@@ -419,6 +437,7 @@ async function sync() {
     if (batch && await acknowledge(batch, snapshot.receipts?.[batch.name])) batch = null;
     await writes;
     if (!config.events) {
+      window.NXMobileNoticeIssue?.({title:"送信用フォルダが未設定",summary:"PCにメモ・TODOの変更を送るには、設定・同期から送信用フォルダを選択してください。"});
       msg("PCからの受信のみ完了。メモ・TODOをPCに送るにはステップ4の送信用フォルダを選んでください。");
       return;
     }
@@ -437,8 +456,10 @@ async function sync() {
       await store("drive-outbox", batch);
     }
     if (batch && !batch.sent) await upload(batch);
+    window.NXMobileNoticeIssue?.(null);
     msg(batch ? `Driveへ送信済み：${batch.ids.length}件。PCの取り込み確認を待っています。` : `同期完了 ${new Date().toLocaleTimeString("ja-JP")}`);
   } catch (e) {
+    if(!syncBlock()&&!syncAbort?.signal.aborted)window.NXMobileNoticeIssue?.({title:connected()?"同期に失敗しました":"Driveへの再接続が必要です",summary:"設定・同期で詳細を確認してください。未送信の操作は端末に保持します。"});
     msg(syncBlock() || (syncAbort?.signal.aborted ? '同期を中断しました。次回再試行します。' : errorText(e)));
   } finally {
     const interrupted=syncAbort?.signal.aborted;
@@ -461,7 +482,7 @@ function autoBind() {
   el("drive-refresh").onclick = syncNow;
   el("settings-sync-now").onclick = syncNow;
   el("setup-sync-now").onclick = syncNow;
-  el("settings-drive-login").onclick = () => el("drive-login").click();
+  el("settings-drive-login").onclick = authorizeDrive;
   let pull = null, refreshing = false, hideTimer;
   const pullStatus = el('pull-status'), announcement=el('pull-announcement');
   const threshold=64, maxDistance=88;
@@ -536,7 +557,7 @@ Promise.all([readerReady,syncPolicyReady]).then(async () => {
   if (validConfig(config)) {
     warm();
     if(restoreSession()){update();msg('接続を復元しました。');if(config.data)await sync();}
-    else msg(config.data && config.events ? `初回設定は保存済みです。「Drive に再接続」で同期を再開できます。${events.length ? ` 未送信・確認待ち：${events.length}件。` : ""}` : "初回の連携設定を完了してください。");
+    else {if(config.data&&config.events)window.NXMobileNoticeIssue?.({title:"Driveへの再接続が必要です",summary:"接続の有効期限を確認してください。保存済みデータは端末で利用できます。"});msg(config.data && config.events ? `初回設定は保存済みです。「再接続」で同期を再開できます。${events.length ? ` 未送信・確認待ち：${events.length}件。` : ""}` : "初回の連携設定を完了してください。");}
   } else {
     el("drive-settings").open = true;
     if(!el("settings-drawer").open)el("settings-drawer").showModal();
@@ -547,8 +568,9 @@ Promise.all([readerReady,syncPolicyReady]).then(async () => {
 }).catch(() => msg("端末の保存領域を開けませんでした。"));
 setInterval(() => {
   if (token && !connected()) {
-    revokeLocal();
-    msg("認証期限切れ。Driveに再接続してください。初回設定は保存済みです。");
+    if(!authPending){revokeLocal();
+    window.NXMobileNoticeIssue?.({title:"Driveの接続期限が切れました",summary:"再接続すると同期を再開できます。メモ・TODOは端末で利用できます。"});
+    msg("Driveの接続期限が切れました。再接続で同期を再開できます。メモ・TODOはそのまま利用できます。");}
   } else if (!document.hidden && navigator.onLine && !document.querySelector(".org-dialog[open]") && document.activeElement?.tagName !== "TEXTAREA") {
     sync();
   }
@@ -556,8 +578,9 @@ setInterval(() => {
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) return;
   if (token && !connected()) {
-    revokeLocal();
-    msg("認証期限切れ。Driveに再接続してください。初回設定は保存済みです。");
+    if(!authPending){revokeLocal();
+    window.NXMobileNoticeIssue?.({title:"Driveの接続期限が切れました",summary:"再接続すると同期を再開できます。メモ・TODOは端末で利用できます。"});
+    msg("Driveの接続期限が切れました。再接続で同期を再開できます。メモ・TODOはそのまま利用できます。");}
   } else if (connected() && !document.querySelector(".org-dialog[open]") && document.activeElement?.tagName !== "TEXTAREA") {
     sync();
   }

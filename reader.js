@@ -280,7 +280,7 @@ function organizerRows(entity) {
     if(d.action==='delete'){map.delete(d.id);continue;}
     if(d.action==='complete'){if(old){const completed=new Set(old.completed||[]);if(d.active)completed.add(d.occurrence);else completed.delete(d.occurrence);map.set(d.id,{...old,completed:[...completed]});}continue;}
     const row={...old,...d,revision:'op:'+e.id,modified:e.modified||''};
-    if(entity==='todo')row.completed=old&&old.repeat===row.repeat?old.completed:[];
+    if(entity==='todo')row.completed=old&&old.repeat===row.repeat?(old.completed||[]):[];
     delete row.action;map.set(row.id,row);
   }return [...map.values()];
 }
@@ -293,41 +293,51 @@ function saveMobileOrganizer(entity,fields){
   writes=pending.catch(()=>{});return pending;
 }
 function assistantItems(){
-  const a=snapshot.organizer?.assistant;if(!a)return [];const today=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Tokyo',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());const items=[...(Array.isArray(a.report_reminders)?a.report_reminders.filter(x=>x?.report_end<=today&&(!x.visible_until||today<=x.visible_until)):[]),...(Array.isArray(a.items)?a.items:[])];
+  const a=snapshot.organizer?.assistant;if(!a)return [];const today=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Tokyo',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());const items=[...(Array.isArray(a.report_reminders)?a.report_reminders.filter(x=>x&&(x.report_end||x.date)&&((x.report_end||x.date)<=today)&&(!x.visible_until||today<=x.visible_until)):[]),...(Array.isArray(a.items)?a.items:[])];
   // Changes awaiting PC interpretation invalidate the previously exported result.
   const changed=new Set(events.filter(e=>e.kind==='organizer'&&['create','save','delete'].includes(e.data?.action)).map(e=>e.data.id));
   const completed=new Set(organizerRows('todo').filter(t=>t.repeat==='once'&&t.completed?.includes('once')).map(t=>t.id));
   const out=[];for(const item of items){if(!item||String(item.source_id).startsWith("todo-")||changed.has(item.source_id)||completed.has(item.source_id))continue;let status=item.status;for(const e of events){if(e.kind==='assistant'&&e.data?.id===item.id&&e.data.source_hash===item.source_hash){if(e.data.action==='accept'&&status==='review')status='active';else if(e.data.action==='done'||e.data.action==='dismiss')status='hidden';}}if(status==='active'||status==='review')out.push({...item,status});}return out;
 }
-function drawAssistantMobile(box){const rows=assistantItems(),a=snapshot.organizer?.assistant;if(!a)return;const panel=element('section','',box,'org-reminders');element('h4','NEXUSからのお知らせ',panel);element('p',`PC解析済み ${a.analyzed||0}件 · 未解析 ${a.pending||0}件`,panel,'org-muted');if(!rows.length)element('p','現在のお知らせはありません。',panel,'org-muted');for(const item of rows){const line=element('div','',panel,'org-reminder-row');const text=element('div','',line);element('strong',item.title,text);element('small',item.summary,text);if(item.source_type==='report_schedule'){element('small',item.evidence,text);element('small','PC版のレポート画面から作成してください。',text);continue;}if(item.date){const today=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Tokyo',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());const delta=Math.round((Date.parse(item.date)-Date.parse(today))/86400000);element('small',item.date+' · '+(delta<0?'期限超過 '+(-delta)+'日':delta===0?'本日':'あと'+delta+'日'),text);}element('small','参照元：'+(item.source_type==='diary'?'日記':'メモ')+' · '+item.source_title+(item.source_date?'（'+item.source_date+'）':''),text);const details=element('details','',text);element('summary','原文',details);element('p',item.evidence,details);}element('p','メモ・日記の差分解析はPCで1日1回実行されます。分析日の案内にはAIを使いません。',panel,'org-muted');}
 function drawMobileOrganizer(content){
   if(!window.NXOrganizer){element('p','画面を再読み込みしてください。',content);return;}
   const entity=selected==='memos'?'memo':'todo', box=element('section','',content,'info-panel org-page');
   if(entity==='memo')NXOrganizer.memoList(box,organizerRows(entity),fields=>saveMobileOrganizer(entity,fields));
-  else NXOrganizer.taskList(box,organizerRows(entity),fields=>saveMobileOrganizer(entity,fields),{memos:organizerRows("memo")});
-  if(entity==='todo')drawAssistantMobile(box);
+  else NXOrganizer.taskList(box,organizerRows(entity),fields=>saveMobileOrganizer(entity,fields));
   const count=events.filter(e=>e.kind==='organizer'||e.kind==='assistant').length;
   element('p',count?`端末に保存済み · PCの確認待ち ${count}件`:'端末内のデータを表示中',box,'org-muted');
-  if(snapshot.organizer?.notices?.length)element('p',snapshot.organizer.notices.at(-1),box,'org-muted');
   if(!snapshot.organizer)element('p','PC版を更新して同期すると、既存のメモ・TODOも表示されます。',box,'org-muted');
 }
 // Keep navigation compact: supplementary pages and Drive settings in a dialog.
-function openMobileTab(key){deckMove=null;deckGesture=null;selected=key;render();window.scrollTo(0,0);}
-byId("reminder-jump").onclick=()=>openMobileTab("todos");
+let tabAnimation=null;
+function openMobileTab(key){if(key===selected)return;const order=Object.keys(tabs),direction=order.indexOf(key)>order.indexOf(selected)?1:-1;tabAnimation?.cancel();deckMove=null;deckGesture=null;selected=key;render();window.scrollTo(0,0);const content=byId('content');if(!matchMedia('(prefers-reduced-motion: reduce)').matches&&content.animate){tabAnimation=content.animate([{transform:`translateX(${direction*32}px)`,opacity:.45},{transform:'translateX(0)',opacity:1}],{duration:230,easing:'cubic-bezier(.2,.75,.25,1)'});}}
+// Notifications are a local projection of existing PC snapshots and offline events.
+const mobileNotices=window.NXNotices.mount({
+  getRevision:()=>[snapshot,events,NXOrganizer.today()],
+  getData:()=>({tasks:organizerRows('todo'),memos:organizerRows('memo'),assistant:assistantItems(),history:snapshot.organizer?.notices,today:NXOrganizer.today(),memoSeed:NXOrganizer.memoSeed,hasSnapshot:Boolean(snapshot.organizer)}),
+  openTask:id=>{const row=organizerRows('todo').find(x=>x.id===id);openMobileTab('todos');if(row)NXOrganizer.taskEditor(row,fields=>saveMobileOrganizer('todo',fields));},
+  openMemo:id=>{const row=organizerRows('memo').find(x=>x.id===id);openMobileTab('memos');if(row){const origin=[...document.querySelectorAll('.org-memo-card')].find(x=>x.dataset.memoId===id);NXOrganizer.memoEditor(row,fields=>saveMobileOrganizer('memo',fields),origin);}},
+  createTask:id=>{const row=organizerRows('memo').find(x=>x.id===id);const seed=row&&NXOrganizer.memoSeed(row);if(seed&&!organizerRows('todo').some(t=>t.source_memo_id===id)){openMobileTab('todos');NXOrganizer.taskEditor(null,fields=>saveMobileOrganizer('todo',fields),seed);}},
+  openSettings:()=>byId('settings-open').click()
+});
+window.NXMobileNoticeIssue=value=>mobileNotices.setIssue(value);
+// Refresh deadline labels when returning to the PWA or crossing midnight in JST.
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)mobileNotices.refresh();});
+setInterval(()=>{if(!document.hidden)mobileNotices.refresh();},60000);
 function render() {
+  mobileNotices.refresh();
   if(deckMove||deckGesture?.isConnected){deckRenderPending=true;return;}
   deckRenderPending=false;
   document.body.dataset.tab=selected;
-  const reminder=byId("reminder-jump");
-  if(reminder&&window.NXOrganizer){const n=NXOrganizer.reminderCount(organizerRows("todo"),organizerRows("memo"))+assistantItems().length;reminder.hidden=!n||selected==='todos';reminder.textContent=`期限・リマインダー ${n}件 →`;}
   const content = byId("content");
+  const active=document.activeElement, searchFocus=selected==='memos'&&active?.classList.contains('memo-search'),selection=searchFocus?[active.selectionStart,active.selectionEnd]:null;
   content.replaceChildren();
   for (const button of byId("tabs").children) {
     button.setAttribute("aria-pressed", String(button.dataset.tab === selected));
   }
 
   byId("save").disabled = !events.length;
-  if (selected === "memos" || selected === "todos") { drawMobileOrganizer(content); return; }
+  if (selected === "memos" || selected === "todos") { drawMobileOrganizer(content); if(searchFocus){const input=content.querySelector(".memo-search");input?.focus({preventScroll:true});if(selection&&selection[0]!==null)try{input.setSelectionRange(...selection);}catch(_){} } return; }
   if (selected === "me") {
     renderMePage(content);
     return;
@@ -451,6 +461,7 @@ byId("save").onclick = async () => {
 
 const settingsDrawer=byId('settings-drawer');
 byId('settings-open').onclick=()=>{if(!settingsDrawer.open)settingsDrawer.showModal();};
+byId('core-status').onclick=byId('settings-open').onclick;
 byId('settings-close').onclick=()=>settingsDrawer.close();
 byId('mobile-news').onclick=()=>{settingsDrawer.close();openMobileTab('news');};
 byId('mobile-me').onclick=()=>{settingsDrawer.close();openMobileTab('me');};
