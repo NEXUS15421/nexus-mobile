@@ -42,15 +42,22 @@ function feedbackRows() {
 }
 
 // Keep the already downloaded snapshot in memory; never scan all cards on every swipe.
-let rowCache={snapshot:null,events:null,tips:[],library:[]};
+// Group only downloaded members; the original rows and saved library stay independent.
+function groupFeed(rows){
+  const groups=new Map(),out=[];
+  for(const row of rows){const e=row.event;if(!e||typeof e.id!=="string"||typeof e.title!=="string"||!e.id){out.push(row);continue;}
+    if(!groups.has(e.id)){const rep={...row,relatedEventRows:[]};groups.set(e.id,rep);out.push(rep);}else groups.get(e.id).relatedEventRows.push(row);}
+  return out;
+}
+let rowCache={snapshot:null,events:null,tips:[],library:[],feed:[]};
 function currentRows() {
   if(rowCache.snapshot!==snapshot||rowCache.events!==events){
     const saved=savedKeys();
-    rowCache={snapshot,events,tips:snapshot.news.filter(row=>row.tip),library:snapshot.news.filter(row=>saved.has(row.id+"\tarticle"))};
+    rowCache={snapshot,events,feed:groupFeed(snapshot.news),tips:snapshot.news.filter(row=>row.tip),library:snapshot.news.filter(row=>saved.has(row.id+"\tarticle"))};
   }
   if(selected==="tips")return rowCache.tips;
   if(selected==="library")return rowCache.library;
-  return snapshot.news;
+  return selected==="feed"?rowCache.feed:snapshot.news;
 }
 
 function savedKeys() {
@@ -129,6 +136,11 @@ function renderArticleCard(row, index, total) {
   }
   const text = element("p", rowText(row), card, "card-text");
   if (!text.textContent) text.textContent = "本文の要約がありません。";
+  if(row.correction_notice)element("p",row.correction_notice,card,"card-meta");
+  if(selected==="feed"&&row.relatedEventRows?.length){
+    const panel=element("details","",card);element("summary",`${row.event.title} · 関連 ${row.relatedEventRows.length}件`,panel);
+    for(const child of row.relatedEventRows){const section=element("section","",panel);element("h3",child.title,section);element("p",child.date,section);element("p",rowText(child),section);if(child.correction_notice)element("p",child.correction_notice,section);for(const person of child.personas||[]){element("strong",`${person.name||person.id} · AI生成`,section);element("p",person.text||"",section);}try{const url=new URL(child.origin);if(["http:","https:"].includes(url.protocol)){const a=element("a","元記事",section);a.href=url.href;a.target="_blank";a.rel="noopener noreferrer";}}catch{}}
+  }
 
   if ((selected === "feed" || selected === "library") && Array.isArray(row.personas) && row.personas.length) {
     element("div", "", card, "card-divider");
