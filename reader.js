@@ -1,4 +1,7 @@
 "use strict";
+// NX-DESIGN-CONFIG BEGIN
+const NXMobileMotion = Object.freeze({"fast":140,"normal":220,"ripple":650,"focus":350,"plot":420,"sync":1800,"ease":"cubic-bezier(.2,.8,.2,1)","pressScale":0.975});
+// NX-DESIGN-CONFIG END
 const byId = id => document.getElementById(id);
 const tabs = {feed:"タイムライン", tips:"TIPS", library:"保存済み", memos:"メモ", todos:"TODO", news:"ニュース", me:"マイページ"};
 let selected = "feed";
@@ -138,7 +141,7 @@ function renderArticleCard(row, index, total) {
   if (!text.textContent) text.textContent = "本文の要約がありません。";
   if(row.correction_notice)element("p",row.correction_notice,card,"card-meta");
   if(selected==="feed"&&row.relatedEventRows?.length){
-    const panel=element("details","",card,"nx-event-group");element("summary",`${row.event.title} · 関連 ${row.relatedEventRows.length}件`,panel);
+    const panel=element("details","",card,"nx-event-group nx-ui-surface");element("summary",`${row.event.title} · 関連 ${row.relatedEventRows.length}件`,panel);
     for(const child of row.relatedEventRows){const section=element("section","",panel);element("h3",child.title,section);element("p",child.date,section);element("p",rowText(child),section);if(child.correction_notice)element("p",child.correction_notice,section);for(const person of child.personas||[]){element("strong",`${person.name||person.id} · AI生成`,section);element("p",person.text||"",section);}try{const url=new URL(child.origin);if(["http:","https:"].includes(url.protocol)){const a=element("a","元記事",section);a.href=url.href;a.target="_blank";a.rel="noopener noreferrer";}}catch{}}
   }
 
@@ -322,7 +325,7 @@ function drawMobileOrganizer(content){
 }
 // Keep navigation compact: supplementary pages and Drive settings in a dialog.
 let tabAnimation=null;
-function openMobileTab(key){if(key===selected)return;const order=Object.keys(tabs),direction=order.indexOf(key)>order.indexOf(selected)?1:-1;tabAnimation?.cancel();deckMove=null;deckGesture=null;selected=key;render();window.scrollTo(0,0);const content=byId('content');if(!matchMedia('(prefers-reduced-motion: reduce)').matches&&content.animate){tabAnimation=content.animate([{transform:`translateX(${direction*32}px)`,opacity:.45},{transform:'translateX(0)',opacity:1}],{duration:230,easing:'cubic-bezier(.2,.75,.25,1)'});}}
+function openMobileTab(key){if(key===selected)return;const order=Object.keys(tabs),direction=order.indexOf(key)>order.indexOf(selected)?1:-1;tabAnimation?.cancel();deckMove=null;deckGesture=null;selected=key;render();window.scrollTo(0,0);const content=byId('content');if(!matchMedia('(prefers-reduced-motion: reduce)').matches&&content.animate){tabAnimation=content.animate([{transform:`translateX(${direction*32}px)`,opacity:.45},{transform:'translateX(0)',opacity:1}],{duration:NXMobileMotion.normal,easing:NXMobileMotion.ease});}}
 // Notifications are a local projection of existing PC snapshots and offline events.
 const mobileNotices=window.NXNotices.mount({
   getRevision:()=>[snapshot,events,NXOrganizer.today()],
