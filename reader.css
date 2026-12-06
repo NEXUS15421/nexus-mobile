@@ -280,3 +280,18 @@ body{padding-bottom:calc(var(--nx-nav-height) + 14px)}
 
 /* A sliding tab must not enlarge the root layout viewport. */
 html,body{width:100%;max-width:100%;overflow-x:clip}#content{min-width:0;max-width:100%;overflow-x:clip}#tabs{max-width:100vw}
+/* NEXUS visual contract: match desktop accent, focus and interaction motion. Keep mobile touch sizes, gestures and fixed navigation. */
+:root{--nx-motion-fast:140ms;--nx-motion-normal:220ms;--nx-ease:cubic-bezier(.2,.8,.2,1);--nx-glow:color-mix(in srgb,var(--accent) 30%,transparent);--nx-focus:color-mix(in srgb,var(--accent) 80%,var(--ink));--nx-scrim:rgb(15 12 10 / .58)}
+button{transition:transform var(--nx-motion-fast) var(--nx-ease),background-color var(--nx-motion-normal) var(--nx-ease),border-color var(--nx-motion-normal) var(--nx-ease),color var(--nx-motion-normal) var(--nx-ease)}
+button:not(:disabled):active{transform:scale(.975);filter:none;box-shadow:0 0 12px var(--nx-glow)!important}
+:where(button,a,input,select,textarea,summary,[tabindex]):focus-visible{outline:2px solid var(--nx-focus);outline-offset:2px}
+input[type=checkbox],input[type=radio],input[type=range],progress{accent-color:var(--accent)}
+@keyframes nx-ui-enter{from{opacity:0;transform:translateY(5px) scale(.99)}to{opacity:1;transform:none}}
+#settings-drawer[open],.org-dialog[open]{animation:nx-ui-enter var(--nx-motion-normal) var(--nx-ease) both}
+#settings-drawer::backdrop,.org-dialog::backdrop{background:var(--nx-scrim)}
+.nx-event-group{margin:12px 0;border:1px solid var(--line);border-radius:10px;background:var(--panel);overflow:hidden}
+.nx-event-group>summary{display:flex;align-items:center;gap:9px;padding:10px 12px;cursor:pointer;font-weight:650;color:var(--ink);list-style:none;overflow-wrap:anywhere}
+.nx-event-group>summary::-webkit-details-marker{display:none}.nx-event-group>summary::before{content:"";flex:none;width:7px;height:7px;border:solid var(--accent);border-width:0 2px 2px 0;transform:rotate(-45deg);transition:transform var(--nx-motion-fast) var(--nx-ease)}
+.nx-event-group[open]>summary{background:var(--accent-soft);border-bottom:1px solid var(--line)}.nx-event-group[open]>summary::before{transform:rotate(45deg)}
+.nx-event-group>section{padding:10px 12px;border-bottom:1px solid var(--line);overflow-wrap:anywhere}.nx-event-group>section:last-child{border-bottom:0}.nx-event-group h3{font-size:1rem;margin:0 0 6px}.nx-event-group p{margin:6px 0;white-space:pre-wrap}
+@media(prefers-reduced-motion:reduce){button,button:not(:disabled):active{transition:none;transform:none;box-shadow:none!important}#settings-drawer[open],.org-dialog[open]{animation:none}.nx-event-group>summary::before{transition:none}}

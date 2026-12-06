@@ -138,7 +138,7 @@ function renderArticleCard(row, index, total) {
   if (!text.textContent) text.textContent = "本文の要約がありません。";
   if(row.correction_notice)element("p",row.correction_notice,card,"card-meta");
   if(selected==="feed"&&row.relatedEventRows?.length){
-    const panel=element("details","",card);element("summary",`${row.event.title} · 関連 ${row.relatedEventRows.length}件`,panel);
+    const panel=element("details","",card,"nx-event-group");element("summary",`${row.event.title} · 関連 ${row.relatedEventRows.length}件`,panel);
     for(const child of row.relatedEventRows){const section=element("section","",panel);element("h3",child.title,section);element("p",child.date,section);element("p",rowText(child),section);if(child.correction_notice)element("p",child.correction_notice,section);for(const person of child.personas||[]){element("strong",`${person.name||person.id} · AI生成`,section);element("p",person.text||"",section);}try{const url=new URL(child.origin);if(["http:","https:"].includes(url.protocol)){const a=element("a","元記事",section);a.href=url.href;a.target="_blank";a.rel="noopener noreferrer";}}catch{}}
   }
 
