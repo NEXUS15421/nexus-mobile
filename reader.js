@@ -296,9 +296,9 @@ function mobileTimelineCard(row){
     const a=mobileExternal(card,row.origin,'',()=>observeMobile('open',row.id,kind));if(a){const img=element('img','',a,'mobile-timeline-thumb');img.src=row.thumbnail;img.alt='元動画のサムネイル';img.loading='lazy';img.referrerPolicy='no-referrer';img.addEventListener('error',()=>img.remove());}}
   const preview=rowText(row), cut=preview.length>300;
   element('p',cut?preview.slice(0,300)+'…':preview,card,'mobile-timeline-text');
-  const more=element('details','',card,'mobile-timeline-more');element('summary','要約・根拠を確認',more);
+  const more=element('details','',card,'mobile-timeline-more');element('summary',row.reading?'記事を読む':'要約・根拠を確認',more);
   more.addEventListener('toggle',()=>{if(more.open)observeMobile('open',row.id,kind);});
-  if(cut)element('p',preview,more,'mobile-timeline-text');
+  if(row.reading){element('p',row.reading_mode==='raw'?'原文整形（AI未使用）':row.reading_mode==='article_fallback'?'根拠付き知識からの再構成・事実確認未実施':'AI編集記事・事実確認未実施',more,'card-meta');for(const part of String(row.reading).split(/\n\s*\n/)){if(part.startsWith('### '))element('h3',part.slice(4),more);else element('p',part,more,'mobile-timeline-text');}if(row.reading_truncated)element('p','長文のため一部を掲載。PC版で全文を確認してください。',more,'card-meta');}else if(cut)element('p',preview,more,'mobile-timeline-text');
   mobileExternal(more,row.origin,row.source==='youtube'?'元動画を開く':'元記事を開く',()=>observeMobile('open',row.id,kind));
   if(row.relation){element('p','関連知識（関係候補）',more,'card-meta');mobileExternal(more,row.relation.origin,row.relation.title);}
   if(Array.isArray(row.sources)){element('p','根拠資料',more,'card-meta');for(const r of row.sources)mobileExternal(more,r.origin,r.title);}

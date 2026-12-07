@@ -1,0 +1,1 @@
+Mobile article display: PC publishes approved article projections in existing private Google Drive JSON. No additional LLM API. Supports legacy snapshots. Long articles may be truncated; raw timestamped subtitles are not published. Update all GitHub root files; keep private data out of GitHub. Browser fixture passed at 320/390/430px.
