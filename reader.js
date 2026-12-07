@@ -262,7 +262,78 @@ function attachSwipe(card,navigation) {
   card.addEventListener("pointerdown", start);
 }
 
+// Timeline V2 is a read-only projection from the PC; no generation or LLM API.
+let mobileFeedOrder='recommended', mobileFeedLimit=20, mobileFeedObserver=null;
+let mobileObservationSession=null, mobileObservationDay='', mobileObserved=new Set();
+const timelineV2=()=>snapshot.timeline_v2?.version===2?snapshot.timeline_v2:null;
+function mobileDate(){return new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Tokyo',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());}
+function observeMobile(kind,card,category){
+  if(!timelineV2()||!globalThis.crypto?.randomUUID||document.hidden)return;
+  const day=mobileDate();if(day!==mobileObservationDay){mobileObservationDay=day;mobileObserved.clear();mobileObservationSession=crypto.randomUUID();}
+  const key=[kind,card].join('\t');if(mobileObserved.has(key))return;mobileObserved.add(key);
+  const op={id:crypto.randomUUID(),kind:'timeline_observation',modified:new Date().toISOString(),data:{session:mobileObservationSession,kind,card,category}};
+  // Leave headroom for offline memo/TODO changes; never overwrite pending operations.
+  writes=writes.catch(()=>{}).then(async()=>{if(events.length>=350){mobileObserved.delete(key);return;}const next=[...events,op];await store('events',next);events=next;byId('save').disabled=false;onFeedbackSaved('timeline');}).catch(()=>{mobileObserved.delete(key);});
+}
+function mobileExternal(parent,url,label,callback){
+  try{const u=new URL(url);if(!['http:','https:'].includes(u.protocol)||u.username||u.password)return null;
+    const a=element('a',label,parent,'mobile-timeline-link');a.href=u.href;a.target='_blank';a.rel='noopener noreferrer';if(callback)a.addEventListener('click',callback);return a;}catch{return null;}
+}
+function mobileTimelineRows(){
+  const t=timelineV2(), all=[...snapshot.news,...(t.editions||[])], map=new Map(all.map(r=>[r.id,r]));
+  return groupFeed(t[mobileFeedOrder].map(id=>map.get(id)).filter(Boolean));
+}
+function mobileTimelineCard(row){
+  const kind=['news','personal','satellite','discovery','memory','diverse'].includes(row.timeline_kind)?row.timeline_kind:'news';
+  const card=element('article','',null,'mobile-timeline-card');card.dataset.doc=row.id;card.dataset.category=kind;
+  const head=element('div','',card,'mobile-timeline-head');const person=kind==='satellite'?row.personas?.[0]:null;
+  element('span',person?'S':'N',head,'mobile-timeline-avatar');const meta=element('div','',head);
+  element('strong',person?(person.name||person.id):'NEXUS '+(row.timeline_account||'NEWS'),meta);
+  element('p',[person?'AI生成の人格投稿':row.ai_generated?'AI生成の横断投稿':row.source==='youtube'?'YouTube':'保存済み資料',row.date,row.source_label].filter(Boolean).join(' · '),meta,'card-meta');
+  if(person)element('p',person.text||'',card,'mobile-timeline-persona');
+  element('h2',row.title,card,'mobile-timeline-title');
+  if(typeof row.thumbnail==='string'&&/^https:\/\/i\.ytimg\.com\/vi\/[A-Za-z0-9_-]{11}\/mqdefault\.jpg$/.test(row.thumbnail)){
+    const a=mobileExternal(card,row.origin,'',()=>observeMobile('open',row.id,kind));if(a){const img=element('img','',a,'mobile-timeline-thumb');img.src=row.thumbnail;img.alt='元動画のサムネイル';img.loading='lazy';img.referrerPolicy='no-referrer';img.addEventListener('error',()=>img.remove());}}
+  const preview=rowText(row), cut=preview.length>300;
+  element('p',cut?preview.slice(0,300)+'…':preview,card,'mobile-timeline-text');
+  const more=element('details','',card,'mobile-timeline-more');element('summary','要約・根拠を確認',more);
+  more.addEventListener('toggle',()=>{if(more.open)observeMobile('open',row.id,kind);});
+  if(cut)element('p',preview,more,'mobile-timeline-text');
+  mobileExternal(more,row.origin,row.source==='youtube'?'元動画を開く':'元記事を開く',()=>observeMobile('open',row.id,kind));
+  if(row.relation){element('p','関連知識（関係候補）',more,'card-meta');mobileExternal(more,row.relation.origin,row.relation.title);}
+  if(Array.isArray(row.sources)){element('p','根拠資料',more,'card-meta');for(const r of row.sources)mobileExternal(more,r.origin,r.title);}
+  for(const p of row.personas||[]){if(p===person)continue;const b=element('section','',more,'persona-bubble');element('strong',`${p.name||p.id} · AI生成`,b);if(p.reply_to)element('p',`${p.reply_to.name}への返信`,b);if(p.quote_of)element('blockquote',`${p.quote_of.name}：${p.quote_of.text}`,b);element('p',p.text||'',b);}
+  if(row.relatedEventRows?.length){const d=element('details','',card,'mobile-timeline-more');element('summary',`同じ事象の関連資料 ${row.relatedEventRows.length}件`,d);for(const r of row.relatedEventRows){element('h3',r.title,d);element('p',rowText(r),d,'mobile-timeline-text');mobileExternal(d,r.origin,'元資料を開く',()=>observeMobile('open',r.id,r.timeline_kind||'news'));}}
+  return card;
+}
+function drawMobileTimeline(content){
+  const rows=mobileTimelineRows();const toolbar=element('div','',content,'mobile-timeline-toolbar');
+  for(const [key,label] of [['recommended','おすすめ'],['latest','新着']]){const b=element('button',label,toolbar);b.setAttribute('aria-pressed',String(mobileFeedOrder===key));b.onclick=()=>{if(mobileFeedOrder!==key){mobileFeedOrder=key;mobileFeedLimit=20;render();window.scrollTo(0,0);}};}
+  const m=element('button','AI MONITOR',toolbar);m.onclick=()=>openMobileTab('me');
+  const brief=element('section','',content,'mobile-timeline-brief');const h=Number(new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Tokyo',hour:'2-digit',hourCycle:'h23'}).format(new Date()));
+  element('strong',h<12?'Morning Brief':h>=18?'Evening Review':'Live Timeline',brief);
+  element('p','PCで生成・選定した保存済み資料（再生成なし）',brief,'card-meta');
+  for(const row of rows.slice(0,3)){const a=element('button',row.title,brief);a.onclick=()=>{const target=[...content.querySelectorAll('.mobile-timeline-card')].find(x=>x.dataset.doc===row.id);if(target){target.scrollIntoView({block:'start'});target.querySelector('details')?.setAttribute('open','');}};}
+  const list=element('section','',content,'mobile-timeline-list');
+  if(!rows.length)element('p','表示できる資料はありません。PCで同期してください。',list);
+  function appendRows(start,end){for(const row of rows.slice(start,end)){const c=mobileTimelineCard(row);list.append(c);mobileFeedObserver?.observe(c);}}
+  if(typeof IntersectionObserver==='function')mobileFeedObserver=new IntersectionObserver(entries=>{for(const e of entries){if(e.isIntersecting&&!document.hidden){observeMobile('impression',e.target.dataset.doc,e.target.dataset.category);mobileFeedObserver?.unobserve(e.target);}}},{threshold:0.2});
+  appendRows(0,mobileFeedLimit);observeMobile('visit','timeline','all');
+  if(rows.length>mobileFeedLimit){const more=element('button','さらに20件表示',content,'mobile-timeline-load');more.onclick=()=>{const start=mobileFeedLimit;mobileFeedLimit+=20;appendRows(start,mobileFeedLimit);if(mobileFeedLimit>=rows.length)more.remove();};}
+}
+function drawMobileMonitor(content){
+  const panel=element('section','',content,'info-panel mobile-ai-monitor');element('h2','AI MONITOR',panel);
+  const a=snapshot.ai_monitor;if(!a?.totals){element('p','PC側の計測データを同期すると表示されます。',panel);return;}
+  element('p',`${a.start} 〜 ${a.end} · ${a.scope||'PC側の台帳'} · 推定料金`,panel,'card-meta');
+  const yen=n=>'¥'+Number(n||0).toFixed(2), num=n=>Number(n||0).toLocaleString('ja-JP');
+  const grid=element('div','',panel,'mobile-monitor-grid');for(const [label,value] of [['推定料金',yen(a.totals.cost_jpy)],['課金未確定',yen(a.totals.pending_jpy)],['入力 tokens',num(a.totals.input_tokens)],['出力 tokens',num(a.totals.output_tokens)],['呼び出し',num(a.totals.calls)],['検証不採用 / 検証実施',`${num(a.totals.quality_rejected)} / ${num(a.totals.quality_checked)}`]]){const box=element('div','',grid);element('small',label,box);element('strong',value,box);}
+  element('h3','機能別の料金・トークン',panel);for(const r of a.features||[]){const d=element('details','',panel,'mobile-timeline-more');element('summary',`${r.feature} · ${yen(r.cost_jpy)}`,d);element('p',`入力 ${num(r.input_tokens)} / 出力 ${num(r.output_tokens)} / 再試行 ${num(r.retries)} / 検証不採用 ${num(r.quality_rejected)}`,d);element('p',`概算入力内訳：指示 ${num(r.system_tokens)} / 履歴 ${num(r.history_tokens)} / 今回 ${num(r.current_tokens)}（詳細計測 ${num(r.profiled)}件）`,d);}
+  element('h3','タイムライン（PC受領済み）',panel);const obs=a.timeline?.events||[];for(const kind of ['visit','impression','open'])element('p',`${{visit:'訪問',impression:'表示',open:'開封'}[kind]}：${num(obs.filter(x=>x.kind===kind).reduce((s,x)=>s+Number(x.count||0),0))}`,panel);
+  element('p',`端末の未確認計測：${events.filter(x=>x.kind==='timeline_observation').length}件。計測・閲覧にLLM APIは使用しません。`,panel,'card-meta');
+}
+
 function renderMePage(content) {
+  drawMobileMonitor(content);
   if (snapshot.personas.length) {
     for (const persona of snapshot.personas) {
       const profile = element("article", "", content, "persona-card");
@@ -346,6 +417,9 @@ function render() {
   document.body.dataset.tab=selected;
   const content = byId("content");
   const active=document.activeElement, searchFocus=selected==='memos'&&active?.classList.contains('memo-search'),selection=searchFocus?[active.selectionStart,active.selectionEnd]:null;
+  const anchor=selected==='feed'&&timelineV2()?[...content.querySelectorAll('.mobile-timeline-card')].find(c=>c.getBoundingClientRect().bottom>0):null;
+  const anchorId=anchor?.dataset.doc, anchorY=anchor?.getBoundingClientRect().top;
+  mobileFeedObserver?.disconnect();mobileFeedObserver=null;
   content.replaceChildren();
   for (const button of byId("tabs").children) {
     button.setAttribute("aria-pressed", String(button.dataset.tab === selected));
@@ -358,6 +432,7 @@ function render() {
     return;
   }
 
+  if(selected==="feed"&&timelineV2()){drawMobileTimeline(content);if(anchorId){const restored=[...content.querySelectorAll('.mobile-timeline-card')].find(c=>c.dataset.doc===anchorId);if(restored)window.scrollBy(0,restored.getBoundingClientRect().top-anchorY);}return;}
   const rows = currentRows();
   if (!rows.length) {
     const empty = element("section", "", content, "empty-state");
@@ -407,6 +482,7 @@ async function readSnapshot(file, driveRevision=null) {
     throw new Error("同期データの形式を確認してください。");
   }
   if(data.organizer!==undefined){const o=data.organizer;if(!o||o.version!==1||!Array.isArray(o.memos)||!Array.isArray(o.tasks)||!Array.isArray(o.notices)||o.memos.some(r=>!r||typeof r.id!=="string"||typeof r.title!=="string"||typeof r.body!=="string"||typeof r.revision!=="string")||o.tasks.some(r=>!r||typeof r.id!=="string"||typeof r.title!=="string"||typeof r.revision!=="string"||!Array.isArray(r.weekdays)||!Array.isArray(r.completed)))throw Error("メモ・TODOの同期データが不正です。");}
+  if(data.timeline_v2!==undefined){const t=data.timeline_v2;if(!t||t.version!==2||!Array.isArray(t.editions)||!Array.isArray(t.recommended)||!Array.isArray(t.latest)||t.editions.some(r=>!r||typeof r.id!=='string'||typeof r.title!=='string'||!Array.isArray(r.personas))||[...t.recommended,...t.latest].some(id=>typeof id!=='string'))throw Error('タイムラインV2の同期データが不正です。');}
   // Locally assigned revision travels atomically with the cached snapshot.
   // Never trust a revision field supplied by the imported JSON itself.
   delete data._nexusDriveRevision;

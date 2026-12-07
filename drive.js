@@ -390,11 +390,12 @@ async function acknowledge(batch, receipt) {
   }
   const ids = new Set(batch.ids);
   writes = writes.then(async () => {
+    const onlyObservations=events.filter(e=>ids.has(e.id)).every(e=>e.kind==="timeline_observation");
     const next = events.filter(e => !ids.has(e.id));
     await store("events", next);
     events = next;
     await store("drive-outbox", null);
-    render();
+    if(!onlyObservations||selected==="me")render();
   });
   await writes;
   return true;
@@ -546,7 +547,7 @@ function autoBind() {
   document.addEventListener('touchcancel',resetPull,{passive:true});
 }
 
-onFeedbackSaved = () => { showPending(); clearTimeout(queuedTimer); queuedTimer = setTimeout(sync, 1500); };
+onFeedbackSaved = kind => { showPending(); if(kind==="timeline")return; clearTimeout(queuedTimer); queuedTimer = setTimeout(sync, 1500); };
 const syncPolicyReady=loadSyncPolicy();
 Promise.all([readerReady,syncPolicyReady]).then(async () => {
   await loadConfig();
